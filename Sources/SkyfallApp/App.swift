@@ -1406,6 +1406,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var resumeInput = false
     private var sessionButton: NSMenuItem?
     private var sessionDetail: NSMenuItem?
+    private var queueDetail: NSMenuItem?
     private var voiceDetail: NSMenuItem?
     private var showItem: NSMenuItem?
     private var voiceItem: NSMenuItem?
@@ -2455,6 +2456,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             sessionButton = add("Start Skyfall", #selector(sessionToggle))
             sessionDetail = menu.addItem(withTitle: "Paused · Microphone off", action: nil, keyEquivalent: "")
             sessionDetail?.isEnabled = false
+            queueDetail = menu.addItem(withTitle: "Up next", action: nil, keyEquivalent: "")
+            queueDetail?.isHidden = true
             voiceDetail = menu.addItem(withTitle: "", action: nil, keyEquivalent: "")
             voiceDetail?.isEnabled = false
             voiceDetail?.isHidden = true
@@ -2589,6 +2592,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 snapshot.micEnabled
                 ? "Listening" : (settings.micEnabled && snapshot.statusIsError == false ? "Starting" : "Mic off")
             line = state + " · Pauses in " + window.label(at: currentTime)
+        }
+        let queued = active && snapshot.micEnabled ? (driver as? RealSession)?.queuedVoiceTasks ?? [] : []
+        queueDetail?.isHidden = queued.isEmpty
+        if queued.isEmpty {
+            queueDetail?.submenu = nil
+        } else {
+            let titles = queued.enumerated().map { "\($0.offset + 1). \($0.element.prefix(72))" }
+            if queueDetail?.submenu?.items.map(\.title) != titles {
+                let list = NSMenu()
+                for title in titles { list.addItem(withTitle: title, action: nil, keyEquivalent: "").isEnabled = false }
+                queueDetail?.title = "Up next (\(titles.count))"
+                queueDetail?.submenu = list
+            }
         }
         if sessionDetail?.title != line { sessionDetail?.title = line }
         sessionDetail?.toolTip = "Only a verified voice request resets the five-minute timer."

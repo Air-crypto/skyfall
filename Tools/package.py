@@ -22,7 +22,7 @@ APP = BUILD / "Skyfall.app"
 
 
 VERSION = "0.4.1"
-BUILD_NUMBER = 101
+BUILD_NUMBER = 102
 
 
 def metadata():

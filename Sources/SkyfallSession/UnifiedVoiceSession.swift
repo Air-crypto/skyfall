@@ -3,7 +3,7 @@ import Foundation
 import SkyfallCore
 import SkyfallVoice
 
-// Personal build: only complete, independently verified Parakeet segments reach commands.
+// Only completed clauses from speaker-verified Parakeet input reach commands.
 /// Events the voice session emits for the rest of the pipeline.
 public enum VoicePipelineEvent: Sendable {
     /// VAD entered or left speech.
@@ -123,6 +123,21 @@ public final class UnifiedVoiceSession {
     private var parakeetEngine: VoiceEngine?
     private var speechTicket: Int?
     private var speaking = false
+    private final class Span {
+        let epoch: UInt64?
+        var tasks = SpokenTasks()
+        var next = 28800
+        var busy = false
+        var closed = false
+        init(_ epoch: UInt64?) { self.epoch = epoch }
+    }
+    private var span: Span?
+    private var streamEpoch: (@MainActor () -> UInt64?)?
+    private var abandon: (@MainActor () -> Void)?
+    func enableLiveTasks(epoch: @escaping @MainActor () -> UInt64?, interrupted: @escaping @MainActor () -> Void) {
+        streamEpoch = epoch
+        abandon = interrupted
+    }
 
     private var silenceMs: Double = 300
     private var partialIntervalMs: Double = 1000
@@ -211,6 +226,7 @@ public final class UnifiedVoiceSession {
         _ = feeder.bumpGeneration()
         speechTicket = nil
         speaking = false
+        span = nil
         decodeTail?.cancel()
         decodeTail = nil
 
@@ -226,6 +242,7 @@ public final class UnifiedVoiceSession {
         started = false
         audioTask?.cancel()
         audioTask = nil
+        span = nil
         decodeTail?.cancel()
         decodeTail = nil
         feeder.finish()
@@ -251,47 +268,79 @@ public final class UnifiedVoiceSession {
     private func acceptParakeet(_ samples: [Float]) {
         guard let engine = parakeetEngine else { return }
         let segments = engine.segmenter.accept(samples)
-        if engine.segmenter.isSpeaking && speechTicket == nil { speechTicket = gate.revision }
         gate.activity(engine.segmenter.isSpeaking)
         for segment in segments {
             enqueueParakeetFinal(segment.samples, start: segment.start, end: segment.end)
             speechTicket = nil
         }
+        guard engine.segmenter.isSpeaking else { return }
+        if speechTicket == nil {
+            speechTicket = gate.revision
+            span = Span(streamEpoch?())
+        }
+        guard let span, let epoch = span.epoch, streamEpoch?() == epoch,
+            gate.mode == .active, !span.busy, let sample = engine.segmenter.progress(minimum: span.next)
+        else { return }
+        span.busy = true
+        span.next = sample.samples.count + 14400
+        decode(sample.samples, start: sample.start, end: sample.end, span: span, final: false)
     }
 
     private func enqueueParakeetFinal(_ samples: [Float], start: Int, end: Int) {
-        guard !samples.isEmpty, let engine = parakeetEngine else { return }
+        let current = span ?? Span(streamEpoch?())
+        current.closed = true
+        span = nil
+        // Omit the VAD lead-in. Every sample given to ASR must be checked.
+        decode(Array(samples.suffix(max(0, end - start))), start: start, end: end, span: current, final: true)
+    }
+
+    private func decode(_ speech: [Float], start: Int, end: Int, span: Span, final: Bool) {
+        guard !speech.isEmpty, let engine = parakeetEngine else { return }
         let ticket = speechTicket ?? gate.revision
         let gate = self.gate
         let generation = feeder.currentGeneration
         let previous = decodeTail
         decodeTail = Task { [weak self] in
+            defer { span.busy = false }
             await previous?.value
-            guard let self, self.started, generation == self.feeder.currentGeneration, !Task.isCancelled else {
+            guard let self else { return }
+            @MainActor func valid() -> Bool {
+                self.started && generation == self.feeder.currentGeneration && !Task.isCancelled
+                    && ticket == gate.revision && (span.epoch == nil || self.streamEpoch?() == span.epoch)
+                    && (final || !span.closed)
+            }
+            guard valid() else { return }
+            guard await gate.authorize(speech, at: ticket, progress: !final), valid() else {
+                span.tasks.discardHypothesis()
+                if final && !span.tasks.committed.isEmpty && valid() { self.abandon?() }
                 return
             }
-            // The segmenter prepends up to 500 ms for recognition. Verify only
-            // the VAD span and never transcribe audio outside the verified span.
-            let speech = Array(samples.suffix(max(0, end - start)))
-            guard await gate.authorize(speech, at: ticket),
-                self.started, generation == self.feeder.currentGeneration, !Task.isCancelled
-            else { return }
             let began = uptimeMs()
-            guard
-                let text = try? await Task.detached(
-                    priority: .userInitiated,
-                    operation: {
-                        try engine.recognizer.transcribe(speech)
-                    }
-                ).value, self.started, generation == self.feeder.currentGeneration,
-                ticket == gate.revision, gate.mode == .active, !Task.isCancelled
-            else { return }
+            guard let text = try? await Task.detached(priority: .userInitiated, operation: {
+                try engine.recognizer.transcribe(speech)
+            }).value, valid(), gate.mode == .active else {
+                span.tasks.discardHypothesis()
+                if final && !span.tasks.committed.isEmpty && valid() { self.abandon?() }
+                return
+            }
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { return }
-            self.setSpeaking(true)
-            self.emitEndpoint(start: start, end: end)
-            self.setSpeaking(false)
-            self.emit(.final(text: trimmed, decodeMs: uptimeMs() - began, startedAt: began))
+            guard !trimmed.isEmpty else {
+                span.tasks.discardHypothesis()
+                if final && !span.tasks.committed.isEmpty { self.abandon?() }
+                return
+            }
+            let ready = span.epoch == nil ? [trimmed] : span.tasks.consume(trimmed, final: final)
+            guard let ready else {
+                self.abandon?()
+                return
+            }
+            for task in ready {
+                guard valid() else { return }
+                self.setSpeaking(true)
+                self.emitEndpoint(start: start, end: end)
+                self.setSpeaking(false)
+                self.emit(.final(text: task, decodeMs: uptimeMs() - began, startedAt: began))
+            }
         }
     }
 

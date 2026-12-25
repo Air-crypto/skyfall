@@ -14,6 +14,59 @@ import Foundation
                 print("FAIL", name)
             }
         }
+        var speech = SpokenTasks()
+        check(speech.consume("Open Calendar then open Calculator", final: false) == [], "first hypothesis held")
+        check(speech.consume("Open Calendar then open Calculator then open Safari", final: false)
+            == ["Open Calendar"], "first stable clause before endpoint")
+        check(speech.consume("Open Calendar then open Calculator then open Safari", final: false)
+            == ["open Calculator"], "next stable clause before endpoint")
+        check(speech.consume("Open Calendar then open Calculator then open Safari", final: true)
+            == ["open Safari"], "final emits only remaining clause")
+        check(speech.consume("Open Mail then open Calculator", final: true) == nil, "revised prefix never replayed")
+        var sequence = SpokenTasks()
+        check(sequence.consume("Open Calendar, open Calculator, open Safari.", final: true)
+            == ["Open Calendar", "open Calculator", "open Safari."], "comma separated commands")
+        check(sequence.consume("Open Calendar, open calendar then open Calculator", final: true)
+            == ["Open Calendar", "open Calculator"], "adjacent duplicate launch")
+        _ = sequence.consume("Open Calendar then open Safari", final: false)
+        sequence.discardHypothesis()
+        check(sequence.consume("Open Calendar then open Safari", final: false) == [], "no agreement across a failed check")
+        var tail = SpokenTasks()
+        for raw in ["Don't open Calendar then open Calculator", "Type open Calendar then open Calculator",
+            "If I say open Calendar then open Calculator", "Open Calendar then delete the file",
+            "Open Calendar then open Calculator instead", "Open Calendar and tell me what you see"] {
+            for _ in 0..<2 { check(tail.consume(raw, final: false) == [], "no speculative action " + raw) }
+            check(tail.consume(raw, final: true) == [raw], "keep whole workflow " + raw)
+        }
+        check(tail.consume("Open Calendar then stop", final: false) == ["stop"], "barge in")
+        var queued = VoiceTaskQueue()
+        let at = ContinuousClock.now
+        for i in 1...8 { check(queued.append("task \(i)", at: at), "append") }
+        check(!queued.append("overflow", at: at), "bounded")
+        check(queued.next(at: at)?.words == "task 1", "queue order")
+        check(queued.next(at: at + .seconds(91)) == nil && queued.entries.isEmpty, "queue expires")
+        check(queued.append("other", at: at), "new batch")
+        let generation = queued.generation
+        queued.clear()
+        check(generation != queued.generation && queued.next(at: at) == nil, "cancel invalidates outstanding work")
+        for (request, reply) in [
+            ("I'm about to open Calendar and check my schedule.", "APP|Calendar"),
+            ("If I say open Calendar, will it work?", "APP|Calendar"),
+            ("Mind getting Calendar on screen?", "APP|Calculator"),
+            ("Could you get Calendar in front?", "APP|Calendar\nAPP|Mail"),
+            ("Could you open example.org in Safari?", "WEB|example.org|DEFAULT"),
+            ("Please open GitHub in Safari", "WEB|example.org|Safari"),
+            ("Please open GitHub in Safari", "WEB|GitHub|Brave"),
+            ("Please open Github in Safari", "WEB|GitHub|Safari|extra"),
+            ("Please open example org", "WEB|example.org|DEFAULT"),
+            ("Don't open Calendar", "APP|Calendar")
+        ] {
+            check(LocalInterpretation.resolve(reply, for: request) == nil, "reject unsupported proposal \(reply)")
+        }
+        if case .web(let site) = LocalInterpretation.resolve("WEB|GitHub|Safari",
+            for: "Mind getting GitHub up on Safari when you have a sec?") {
+            check(site.url == "https://github.com" && site.browserID == "com.apple.Safari", "verified interpretation")
+        } else { check(false, "conversational website") }
         for (task, want) in [
             (
                 "Open Bench notes.txt and tell me the pickup code.",
@@ -78,6 +131,55 @@ import Foundation
         let notes = AppRef(bundleId: "com.apple.Notes", name: "Notes")
         let calc = AppRef(bundleId: "com.apple.calculator", name: "Calculator")
         let calendar = AppRef(bundleId: "com.apple.iCal", name: "Calendar")
+        let browsers = [AppRef(bundleId: "test.orchard", name: "Orchard Browser"),
+                        AppRef(bundleId: "test.mint", name: "Mint")]
+        for (site, url) in [
+            ("YouTube", "https://www.youtube.com"), ("Git Hub", "https://github.com"),
+            ("example.org", "https://example.org"), ("docs dot example dot net", "https://docs.example.net"),
+            ("Wikipedia", "https://en.wikipedia.org"), ("Stack Overflow", "https://stackoverflow.com"),
+        ] {
+            for browser in browsers {
+                for sentence in [
+                    "Can you also open a new \(site) tab in my \(browser.name) real quick?",
+                    "In \(browser.name), open \(site) in a new tab.",
+                    "Would you mind pulling up \(site) in a new tab using \(browser.name)?",
+                    "I’d like a new tab for \(site) in \(browser.name), please.",
+                    "Could I get a fresh tab with \(site) in \(browser.name)?",
+                    "Could you please just open \(site) in \(browser.name) in a fresh tab?",
+                    "Open a new tab in \(browser.name) for \(site).",
+                    "Take me to \(site) using the \(browser.name) for me.",
+                ] {
+                    let plan = WebsiteRequest.parse(TurnRefinement.complete(sentence), choices: browsers)
+                    check(plan == .open(.init(url: url, browserID: browser.bundleId)), "browser: " + sentence)
+                }
+            }
+        }
+        for sentence in [
+            "Open YouTube in Ocean Browser", "Open a new tab for a video site in Mint",
+            "Open YouTube in Orchard and delete my history", "Go to YouTube in Mint or Orchard",
+            "I said to open YouTube in Mint", "If I ask you later, open GitHub in Mint",
+            "Could you not open YouTube in Mint?", "Open YouTube in a new private tab in Mint",
+            "Open javascript:alert(1) in Mint", "Open photo.jpg in Mint", "Open my email attachment",
+            "Open file:///notes.txt in Mint", "Open http://user:pass@example.com in Mint",
+            "Open GitHub and YouTube in Mint", "I might open YouTube on Mint after class",
+            "Open the first result in a new tab", "Should I open YouTube in Mint?",
+        ] {
+            if case .open = WebsiteRequest.parse(sentence, choices: browsers) { check(false, sentence) }
+            else { check(true, sentence) }
+        }
+        for (source, wanted) in [
+            ("Could you also please open my calendar real quick?", "open my calendar"),
+            ("Would you mind summarizing this document for me?", "summarize this document for me?"),
+            ("Would you mind calculating 45 times 3 please?", "calculate 45 times 3"),
+            ("Would you mind minimizing this window?", "minimize this window?"),
+            ("I was wondering if you could also explain this chart real quick.", "explain this chart"),
+            ("It’d be great if you could zoom in please.", "zoom in"),
+            ("Could you also type See you real quick!", "type See you real quick!"),
+            ("Open the file named Real Quick", "Open the file named Real Quick"),
+            ("I was just talking to my friend about opening Notes.", "I was just talking to my friend about opening Notes."),
+        ] {
+            check(NaturalRequest.normalize(source) == wanted, "framing " + source)
+        }
         for request in [
             "open my calendar", "Open up my Calendar app for me.", "Could you pull up my calendar, please?",
             "Launch the Calendar application", "Can you please open my calendar?",

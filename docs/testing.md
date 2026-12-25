@@ -30,8 +30,8 @@ make replay
 | Source | Result | Scope |
 | --- | --- | --- |
 | [IntentCheck](../Tests/IntentCheck.swift) | 72 background, 56 direct, 10 contextual examples, zero mismatches | Language rules on supplied text |
-| [GuardCheck](../Tests/GuardCheck.swift) | 258 / 258 | App names, unsafe or unsupported actions and target handling |
-| [SessionCheck](../Tests/SessionCheck.swift) | 98 / 98 | Simulated app sessions, including typed and decoded voice requests to open Calendar and ambiguous Finder names |
+| [GuardCheck](../Tests/GuardCheck.swift) | 431 / 431 | App and browser targets, transcript stability, model proposals, queue limits and cancellation |
+| [SessionCheck](../Tests/SessionCheck.swift) | 116 / 116 | Simulated app and URL dispatch, conversational requests, intent retries, queued tasks, interruptions and ambiguous Finder names |
 | [RefinementCheck](../Tests/RefinementCheck.swift) | 421 / 421 | Follow-up edits to earlier answers |
 | [MemoryCheck](../Tests/MemoryCheck.swift) | 511 assertions | Recall, filtering, validation and expiry cases |
 | [ArchiveCheck](../Tests/ArchiveCheck.swift) | 5 isolated process starts | Synthetic encrypted exchanges, restart, pruning and expiry |
@@ -39,6 +39,12 @@ make replay
 | [IntegratedCheck](../Tests/IntegratedCheck.swift) | 475 / 475 | Combined workflow behavior on fixtures |
 
 You can run a single executable with `python3 Tools/check.py GuardCheck`. The dashboard counts are overlapping views of this suite. They should not be summed into a total number of distinct tasks.
+
+## Continuous speech and intent checks
+
+A separate local exercise fed a 22.8-second synthetic English recording in 100 ms chunks to a temporary speaker profile, Parakeet and the session driver. The test intercepted app launches and URLs in memory. All 14 steps in the sequence reached the simulated handlers in order, including nine while the recording was still playing. The first step arrived after 4.0 seconds of audio. An adjacent duplicate app launch was coalesced. Real microphones, speech patterns, app load times and accessible controls can change those results.
+
+Seven conversational requests with the installed local Gemma model and simulated app and URL handlers reached the expected targets. Some used the fast route. These examples assess the combined system on a small set of phrases. They do not measure the model in isolation. The automated checks above use fixtures for model output and include rejection of invented destinations.
 
 ## Speaker comparison
 

@@ -10,6 +10,7 @@ enum TurnRefinement {
         else { return input }
         let base = m[1]
         let q = LocalText.request(base)
+        if case .open = WebsiteRequest.parse(base) { return base }
         guard
             !LocalText.has(
                 #"[\n\r"“”:/]|(?:^| )(?:and|or|then|send|enter|type|press|click|fill|called|named|email|instead|without|except|not|never)\b"#,

@@ -288,6 +288,7 @@ enum PersonalIntent {
         guard let name = explicitLaunch(head) else { return false }
         let exact = LocalText.folded(app.name)
         if !exact.isEmpty, name == exact { return true }
+        if exact == name + " browser", WebsiteRequest.browsers.contains(where: { $0.bundleId == app.bundleId }) { return true }
         let alias = [
             "com.apple.MobileSMS": ["messages", "imessage", "i message"], "com.google.Chrome": ["chrome", "google chrome"],
             "com.apple.mail": ["email", "e mail"], "com.apple.iCal": ["calendar", "ical"],

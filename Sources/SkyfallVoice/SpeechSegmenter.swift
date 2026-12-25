@@ -64,6 +64,15 @@ public final class SpeechSegmenter {
     private var historyStart = 0
     /// Where the previous segment ended: a lead-in never repeats its words.
     private var previousEnd = 0
+    private var speakingFrom: Int?
+
+    /// Snapshot for a verified decode while VAD is still open. Never include
+    /// audio from a prior utterance, or allocate a copy on every mic callback.
+    public func progress(minimum: Int) -> SpeechSegment? {
+        guard detector.isSpeaking, let from = speakingFrom, from >= historyStart,
+            position - from >= minimum, position - from <= 496000 else { return nil }
+        return SpeechSegment(start: from, end: position, samples: Array(history[(from - historyStart)...]))
+    }
 
     public init(detector: any SegmentDetector) {
         self.detector = detector
@@ -87,6 +96,10 @@ public final class SpeechSegmenter {
                 closed.append(withLeadIn(segment))
                 ended = true
             }
+            if ended || !detector.isSpeaking { speakingFrom = nil }
+            if detector.isSpeaking && speakingFrom == nil {
+                speakingFrom = max(historyStart, previousEnd, position - 4000)
+            }
             if !detector.isSpeaking, ended || sinceRenewal >= Self.renewSamples { renewDetector() }
         }
         if !detector.isSpeaking { trimHistory() }
@@ -106,6 +119,7 @@ public final class SpeechSegmenter {
         history.removeAll()
         historyStart = 0
         previousEnd = 0
+        speakingFrom = nil
     }
 
     private func renewDetector() {

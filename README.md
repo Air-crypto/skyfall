@@ -20,6 +20,14 @@ The app is self-signed and has no Apple notarization. macOS may block the first 
 
 **Updates** come from this repository. Skyfall checks daily while running, verifies the signed feed and disk image, and installs while paused or when you quit. Use **Check for Updates…** in the menu bar or change the defaults in **Settings → About**. Keeping the same app identity and location helps macOS retain permissions. Changing editions or signing certificates can require new grants.
 
+## Keep talking while Skyfall works
+
+Try “Could you pull up Wikipedia in Safari real quick?” or “Open Calendar, then open Calculator, then bring up Notes.”
+
+In hands-free mode, Skyfall listens while acting. When two verified readings agree on a complete step, Skyfall can start an app, open a site or do a self-contained calculation while you continue. It runs one task at a time. Open **Up next** in the menu bar to see waiting tasks. Say “stop” or choose **Cancel Current Request** to cancel pending work. Earlier actions may already have happened.
+
+If a request is unclear, local Gemma can take another pass at the wording. A proposed app or site must match your words and a destination Skyfall can verify. Give the full domain for an unfamiliar site. Your browser decides whether to reuse a tab. Linked workflows, edits and sensitive actions still need a complete request.
+
 ## One task, four requests
 
 Try this with [the fictional Studio folder](Fixtures/Studio) open in Finder.

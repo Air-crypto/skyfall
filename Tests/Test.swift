@@ -70,7 +70,9 @@ import SkyfallVoice
         check(!(await g.authorize([Float](repeating: 0, count: 24000), at: g.revision)), "silence")
         check(g.lastCheck == "Input too quiet", "level guidance")
         check(!(await g.authorize(one + audio.last!, at: g.revision)), "two speakers in one segment")
+        check(!(await g.authorize(audio.last!, at: g.revision, progress: true)), "stranger rejected before ASR")
         g.test()
+        check(!(await g.authorize(one, at: g.revision, progress: true)), "no live actions in test mode")
         check(!(await g.authorize(one, at: g.revision)), "test mode")
         let original = try Data(contentsOf: file)
         let adjustment = file.deletingPathExtension().appendingPathExtension("adjustment.json")
@@ -96,6 +98,7 @@ import SkyfallVoice
         if CommandLine.arguments.contains("--pipeline") {
             let gate2 = OwnerVoice(file: file)
             let session = UnifiedVoiceSession(kind: .parakeet, gate: gate2)
+            session.enableLiveTasks(epoch: { 1 }, interrupted: {})
             var finals = 0
             var partials = 0
             session.setHandler { event in

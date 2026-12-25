@@ -32,7 +32,18 @@ private let wellKnownSites: [String: String] = [
     "stack overflow": "https://stackoverflow.com",
     "stackoverflow": "https://stackoverflow.com",
     "hacker news": "https://news.ycombinator.com",
+    "google": "https://www.google.com",
+    "gmail": "https://mail.google.com",
+    "reddit": "https://www.reddit.com",
+    "linkedin": "https://www.linkedin.com",
+    "google docs": "https://docs.google.com",
+    "google drive": "https://drive.google.com",
+    "google maps": "https://maps.google.com",
+    "google calendar": "https://calendar.google.com",
 ]
+
+/// Resolve a site name without interpreting the words as a search or action.
+public func siteHomePage(named name: String) -> String? { wellKnownSites[name] }
 
 private let searchTemplates: [(names: [String], template: String)] = [
     (["github"], "https://github.com/search?q=%@"),

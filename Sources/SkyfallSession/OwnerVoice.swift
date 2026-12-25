@@ -251,8 +251,22 @@ import SkyfallVoice
         }
         return .matched
     }
-    func authorize(_ audio: [Float], at ticket: Int) async -> Bool {
+    // A continuous VAD span can run for 30 seconds. Bound each encoder
+    // call, overlap the join and require full verification on both halves.
+    nonisolated static func liveVerdict(
+        _ audio: [Float], encoder: SpeakerEncoder, reference: [Float]
+    ) -> Verdict {
+        if audio.count <= 320000 { return evaluate(audio, encoder: encoder, reference: reference) }
+        guard audio.count <= 496000 else { return .long }
+        let middle = audio.count / 2
+        guard matches(Array(audio[..<(middle + 12800)]), encoder: encoder, reference: reference)
+        else { return .inconsistent }
+        return evaluate(Array(audio[(middle - 12800)...]), encoder: encoder, reference: reference)
+    }
+
+    func authorize(_ audio: [Float], at ticket: Int, progress: Bool = false) async -> Bool {
         guard ticket == revision, let encoder, !Task.isCancelled else { return false }
+        if progress && mode != .active { return false }
         switch mode {
         case .locked, .confirm: return false
         case .enrolling:
@@ -302,11 +316,14 @@ import SkyfallVoice
             return false
         case .active, .testing:
             guard let profile else { return false }
+            let live = mode == .active
             let result = await Task.detached(priority: .userInitiated) {
-                Self.evaluate(audio, encoder: encoder, reference: profile)
+                live ? Self.liveVerdict(audio, encoder: encoder, reference: profile)
+                    : Self.evaluate(audio, encoder: encoder, reference: profile)
             }.value
             guard revision == ticket, !Task.isCancelled else { return false }
             let ok = result == .matched
+            if progress { return ok && mode == .active }
             lastMatch = ok
             lastCheck = result.summary
             status = result.message(samples: audio.count)

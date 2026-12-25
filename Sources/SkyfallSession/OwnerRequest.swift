@@ -33,7 +33,8 @@ enum OwnerRequest {
     /// Reject unambiguous conversation before planning, including a command
     /// quoted to a friend. This runs before correction and fragment joining.
     static func sayingToSomeoneElse(_ text: String) -> Bool {
-        let raw = RequestGate.stripPreamble(text)
+        let spoken = RequestGate.stripPreamble(text)
+        let raw = NaturalRequest.indirectRequest(spoken) ? NaturalRequest.normalize(spoken) : spoken
         let s = LocalText.folded(raw)
         guard !s.isEmpty else { return false }
         if Dialogue.isReplay(raw)
@@ -98,7 +99,8 @@ enum OwnerRequest {
         else { return false }
         let stripped = RequestGate.stripPreamble(text)
         let addressed = afterWakePhrase(stripped, nameAlone: true)
-        let raw = LocalText.request(addressed ?? stripped)
+        let raw = LocalText.request(NaturalRequest.normalize(addressed ?? stripped))
+        if case .open = WebsiteRequest.parse(raw) { return true }
         let tokens = LocalText.tokens(raw)
         let c = tokens.joined(separator: " ")
         guard let first = tokens.first, !RequestGate.isFiller(c), !RequestGate.isStop(c),

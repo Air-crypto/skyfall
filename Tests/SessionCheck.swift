@@ -128,6 +128,8 @@ final class DuringRead: Model {
     var name = "delayed-read-fixture"
     var loadMs: Double = 0
     var hook: (() -> Void)?
+    var interpretation: String?
+    var calls = 0
     func ensureReady() throws -> Double { 0 }
     func prepare(_ elements: [ModelElement]) throws -> Double { 0 }
     func decide(_ elements: [ModelElement], task: String, shortlist: Int?) throws -> ModelDecision {
@@ -135,6 +137,10 @@ final class DuringRead: Model {
     }
     func ground(image: URL, target: String) throws -> GroundPoint { throw SkyfallError("not used") }
     func generate(_ prompt: String, maxTokens: Int) throws -> String {
+        if prompt.hasPrefix("You interpret a single utterance") {
+            calls += 1
+            if let interpretation { return interpretation }
+        }
         let action = hook
         hook = nil
         action?()
@@ -150,6 +156,7 @@ final class Rig: @unchecked Sendable {
     let prefs: UserDefaults
     var location = "Example.txt", app = "TextEdit", bundle = "com.apple.TextEdit", pid: Int32 = 1_500_038
     var expected = [String](), sent = [String](), opened = [String]()
+    var links = [String]()
     var switchAt: Int?
     var verifyFail = false
     static func el(_ role: String, _ label: String, _ id: String) -> Element {
@@ -295,6 +302,9 @@ final class OwnerTimes: @unchecked Sendable {
         // reached the app launcher. Exercise both entry points with a fake opener.
         for (text, spoken) in [
             ("open my calendar", false), ("Open my calendar.", true),
+            ("I was wondering if you could bring up my calendar real quick.", true),
+            ("I'd like my calendar on screen.", false),
+            ("Would you mind switching to my Calendar app, please?", true),
             ("Please open my Calendar app for me.", true),
             ("Hey Skyfall, open my calendar.", true),
             ("Could you pull up my calendar, please?", false),
@@ -313,6 +323,105 @@ final class OwnerTimes: @unchecked Sendable {
                   "Finder conflict " + filename, result)
         }
         let rig = Rig()
+        // Exercise the real browser registry on this Mac, substituting only
+        // the final application and URL APIs. No tabs or network requests.
+        let clients = WebsiteRequest.browsers
+        let brave = clients.first { $0.bundleId == "com.brave.Browser" }
+        let client = brave ?? clients.first { $0.bundleId == "com.apple.Safari" }!
+        let browserName = brave == nil ? "Safari" : "Brave"
+        for (text, url) in [
+            ("can you also open a new youtube tab in my \(browserName) browser real quick", "https://www.youtube.com"),
+            ("Would you mind pulling up GitHub in a new tab in \(browserName)?", "https://github.com"),
+            ("I'd like a new tab for example.org in \(browserName), please.", "https://example.org"),
+            ("It'd be great if you could pull up Wikipedia in \(browserName) real quick.", "https://en.wikipedia.org"),
+        ] {
+            for spoken in [false, true] {
+                let launch = Rig()
+                launch.note("Unrelated text")
+                launch.driver.liveAppOpener = { [weak launch] selected in
+                    guard let launch, selected.bundleId == client.bundleId else { return LiveOpenedApp(ok: false) }
+                    launch.opened.append(selected.name)
+                    launch.app = selected.name
+                    launch.bundle = selected.bundleId
+                    launch.pid = 1_500_042
+                    launch.driver.targetOverride = TargetInfo(appName: selected.name, pid: launch.pid, location: "New Tab")
+                    return LiveOpenedApp(ok: true, pid: launch.pid)
+                }
+                launch.driver.liveURLOpener = { [weak launch] link, selected in
+                    launch?.links.append(link.absoluteString + " " + (selected?.bundleId ?? "default"))
+                    return true
+                }
+                let result = await launch.run(text, ownerAt: spoken ? .now : nil)
+                check(launch.links == [url + " " + client.bundleId] && launch.poster.events.isEmpty
+                      && result.hasPrefix("completed"), "website " + text, result)
+            }
+        }
+        for spoken in [false, true] {
+            let natural = Rig(), model = DuringRead()
+            natural.note("Unrelated text")
+            model.interpretation = "APP|Calendar"
+            natural.driver.modelOverride = model
+            let response = await natural.run("It'd be great to have my Calendar in front of me.", ownerAt: spoken ? .now : nil)
+            check(model.calls == 1 && natural.opened == ["Calendar"], "model retry reached launcher", response)
+        }
+        let conflict = Rig(), proposed = DuringRead()
+        conflict.folder(["Calendar.txt"])
+        conflict.driver.modelOverride = proposed
+        proposed.interpretation = "APP|Calendar"
+        let blocked = await conflict.run("It'd be great to have my Calendar in front of me.")
+        check(conflict.opened.isEmpty && blocked.contains("app or a file"), "model preserves file ambiguity", blocked)
+        let stacked = Rig(), reader = DuringRead()
+        stacked.note("Rae is coordinating.\nReservation code is DELTA-98.")
+        stacked.driver.modelOverride = reader
+        reader.hook = {
+            for command in ["Open Calendar", "Open Calculator"] {
+                stacked.driver.processDecodedFinal(command, decodeMs: 1, started: 0, ownerAt: .now)
+            }
+        }
+        let stack = await stacked.run("Who is coordinating?", count: 3, ownerAt: .now)
+        check(stack.contains("Rae") && stacked.opened == ["Calendar", "Calculator"]
+            && stacked.driver.queuedVoiceTasks.isEmpty, "verified requests drain in order", stack)
+        // A fast fake launcher can finish between two transcripts in
+        // one callback. No later entry may replace the reserved successor.
+        let burst = Rig()
+        burst.note("A test window.")
+        burst.driver.targetOverride = TargetInfo(appName: burst.app, pid: burst.pid, location: burst.location)
+        let order = ["Calendar", "Calculator", "Calendar", "Calculator", "Calendar", "Calculator"]
+        for name in order {
+            burst.driver.processDecodedFinal("Open " + name, decodeMs: 1, started: 0, ownerAt: .now)
+        }
+        let completions = Task { @MainActor in
+            var finished = 0
+            for await event in burst.session.events {
+                if case .responseDone = event { finished += 1 }
+                if finished == order.count { return true }
+            }
+            return false
+        }
+        let timeout = Task {
+            try await Task.sleep(for: .seconds(4))
+            completions.cancel()
+        }
+        let drained = await completions.value
+        timeout.cancel()
+        check(drained && burst.opened == order && burst.driver.queuedVoiceTasks.isEmpty,
+            "fast successive launches preserve order")
+        let interrupt = Rig(), read = DuringRead()
+        interrupt.note("Rae is coordinating.")
+        interrupt.driver.modelOverride = read
+        read.hook = {
+            for command in ["Open Calendar", "Open Calculator", "Stop"] {
+                interrupt.driver.processDecodedFinal(command, decodeMs: 1, started: 0, ownerAt: .now)
+            }
+        }
+        let stopped = await interrupt.run("Who is coordinating?", ownerAt: .now)
+        check(interrupt.opened.isEmpty && interrupt.driver.queuedVoiceTasks.isEmpty, "stop clears backlog", stopped)
+        let deny = Rig()
+        deny.note("Unrelated text")
+        LiveSettings(defaults: deny.prefs).blockApp(bundleId: client.bundleId, name: client.name)
+        let refusal = await deny.run("Please open YouTube in a new tab in \(browserName).")
+        check(deny.opened.isEmpty && refusal.contains("decline"), "blocked browser", refusal)
+        print("Browser command routing checked for", browserName)
         let folder = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).deletingLastPathComponent()
             .appendingPathComponent("Fixtures/Project handoff")
         func content(_ file: String) throws -> String {
