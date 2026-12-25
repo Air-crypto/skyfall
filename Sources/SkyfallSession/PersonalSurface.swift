@@ -264,12 +264,24 @@ enum PersonalIntent {
         let c = LocalText.request(task)
         guard
             let m = LocalText.match(
-                #"^(?:open|launch|switch (?:back )?to|go (?:back )?to|activate|bring up|start|bring|show|pull up|go into|take me to)(?: the)? (.{1,90}?)(?: app| application| for me| to the front| to front)?$"#,
+                #"^(?:open(?: up)?|launch|switch (?:back )?to|go (?:back )?to|activate|bring up|start|bring|show|pull up|go into|take me to)(?: the| my)? (.{1,90}?)(?: app| application)?(?:,? for me| to the front| to front)?(?:,? please)?$"#,
                 c)
         else { return nil }
         let name = LocalText.folded(m[1])
         guard !name.isEmpty, !LocalNavigation.explicitFile(m[1]), !m[1].contains("://") else { return nil }
         return name
+    }
+    // A Finder item may share either version of the spoken name. Keep the
+    // literal name as well as the app candidate until ambiguity is ruled out.
+    static func conflictingNames(_ text: String, app: AppRef?) -> Set<String> {
+        let command = PersonalCommands.command(text)
+        guard let item = PersonalCommands.named(command) else { return [] }
+        var names: Set<String> = [item.name]
+        if let app, !LocalText.has(#"\b(?:app|application)(?: for me)?(?: please)?$"#, command) {
+            names.insert(LocalText.folded(app.name))
+            if let spoken = explicitLaunch(text) { names.insert(spoken) }
+        }
+        return names.subtracting([""])
     }
     static func names(_ app: AppRef, in text: String) -> Bool {
         let head = LocalNavigation.split(LocalText.request(text)).0
@@ -277,7 +289,8 @@ enum PersonalIntent {
         let exact = LocalText.folded(app.name)
         if !exact.isEmpty, name == exact { return true }
         let alias = [
-            "com.apple.MobileSMS": ["messages", "imessage"], "com.google.Chrome": ["chrome", "google chrome"],
+            "com.apple.MobileSMS": ["messages", "imessage", "i message"], "com.google.Chrome": ["chrome", "google chrome"],
+            "com.apple.mail": ["email", "e mail"], "com.apple.iCal": ["calendar", "ical"],
             "com.apple.TextEdit": ["text edit", "textedit"],
             "com.apple.systempreferences": ["settings", "system settings", "system preferences"],
             "com.apple.finder": ["finder"], "com.apple.calculator": ["calculator"], "com.apple.Safari": ["safari"],

@@ -21,6 +21,7 @@ The app keeps its internal identifier and legacy support folder names so local u
 | Item | Location under `~/Library/Application Support/` | Retention |
 | --- | --- | --- |
 | Speaker profile | `Skyfall Personal/owner.json` | Numerical reference and model identifier until removal. Enrollment audio is discarded. The reference is sensitive biometric data. |
+| Optional microphone adjustment | `Skyfall Personal/owner.adjustment.json` | One local numerical reference linked to the original enrollment. Replaced when you save another adjustment and deleted with the profile. |
 | Conversation memory | `Skyfall Personal/Conversations-v1.sealed` | Up to 120 eligible exchanges, each available for up to two hours. |
 | Action history | `Skyfall/action-log.jsonl` | Controlled separately by history settings. Check the retention period or turn saving off. |
 | Drafts | `Skyfall Personal/Local Drafts/` | Ordinary files until removed. Use **Show Local Drafts** to find them. |

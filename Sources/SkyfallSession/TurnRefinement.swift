@@ -15,7 +15,8 @@ enum TurnRefinement {
                 #"[\n\r"“”:/]|(?:^| )(?:and|or|then|send|enter|type|press|click|fill|called|named|email|instead|without|except|not|never)\b"#,
                 q)
         else { return input }
-        if MentionedSpan.role(q) != nil || MentionedSpan.role(q + " you mentioned") != nil
+        if PersonalIntent.app(q) != nil
+            || MentionedSpan.role(q) != nil || MentionedSpan.role(q + " you mentioned") != nil
             || DialogueFollow.justOpen(q)
         {
             return base

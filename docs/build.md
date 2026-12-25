@@ -84,4 +84,5 @@ For a non-prompting permission check on the installed app, run `/Applications/Sk
 - **Runtime verification failed.** Keep the verification checks enabled. Verify your upstream version and retry with a clean build directory.
 - **Unknown developer or lost permissions.** Verify the bundle, signing identity and install location. Do not disable Gatekeeper or system privacy controls.
 - **Voice profile unavailable.** Start Skyfall, check microphone access and wait for the local voice stack. Use a normal speaking voice in a quiet room.
+- **Speech is ignored.** Open **Voice profile… → Test my voice**. Speak a full request without a long pause. A result shows the segment length and whether the check failed on duration, level, voice match or consistency. If your usual microphone produces repeated mismatches, choose **Improve match…**, authenticate on your Mac and read four prompts. Save only if you spoke all four. Finish testing or close the window to resume commands.
 - **No follow-up action.** Bring the original document to the front and name the target explicitly. Skyfall pauses if it cannot verify what an earlier reference points to.

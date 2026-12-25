@@ -6,6 +6,10 @@ import SkyfallCore
 /// permission for an action. No transcript is retained by the timer.
 enum OwnerRequest {
     typealias Instant = ContinuousClock.Instant
+    static func withoutAddress(_ text: String) -> String {
+        LocalText.replace(
+            #"^\s*(?:(?:hey|hi|okay|ok)[,!.]?\s+)?sky ?fall(?:[,!.:]\s*|\s+|$)"#, text)
+    }
     private static let actions: Set<String> = [
         "open", "close", "launch", "activate", "quit", "minimize", "minimise", "maximize", "maximise",
         "navigate", "reload", "refresh", "scroll", "zoom", "click", "press", "tap", "select", "highlight",

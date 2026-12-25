@@ -30,8 +30,8 @@ make replay
 | Source | Result | Scope |
 | --- | --- | --- |
 | [IntentCheck](../Tests/IntentCheck.swift) | 72 background, 56 direct, 10 contextual examples, zero mismatches | Language rules on supplied text |
-| [GuardCheck](../Tests/GuardCheck.swift) | 242 / 242 | Unsafe or unsupported action and target handling |
-| [SessionCheck](../Tests/SessionCheck.swift) | 91 / 91 | Simulated app sessions |
+| [GuardCheck](../Tests/GuardCheck.swift) | 258 / 258 | App names, unsafe or unsupported actions and target handling |
+| [SessionCheck](../Tests/SessionCheck.swift) | 98 / 98 | Simulated app sessions, including typed and decoded voice requests to open Calendar and ambiguous Finder names |
 | [RefinementCheck](../Tests/RefinementCheck.swift) | 421 / 421 | Follow-up edits to earlier answers |
 | [MemoryCheck](../Tests/MemoryCheck.swift) | 511 assertions | Recall, filtering, validation and expiry cases |
 | [ArchiveCheck](../Tests/ArchiveCheck.swift) | 5 isolated process starts | Synthetic encrypted exchanges, restart, pruning and expiry |
@@ -50,6 +50,8 @@ You can run a single executable with `python3 Tools/check.py GuardCheck`. The da
 | Different speaker | 0 | 14 |
 
 The missed same-speaker example matters. Very short requests and microphone changes can cause rejection. These comparisons reuse speakers and clips. They are too few to predict real-world error rates or resistance to replay.
+
+The microphone adjustment tests use a temporary profile. They check that cancellation and stale audio cannot save changes, that a fourth sample must match, that saving leaves the original profile byte-for-byte intact, and that removing the profile also removes the adjustment. They do not measure how much an adjustment will help a particular speaker.
 
 After Parakeet is installed, `make test-voice` also passes prerecorded audio through the voice pipeline. The run produced no partial or final transcripts for the nonmatching test segments. The voice checks never open a microphone. The opt-in app control **Test my voice** is the place to check an actual microphone and room.
 

@@ -66,10 +66,33 @@ import SkyfallVoice
         check(await g.authorize(audio[order.last!], at: g.revision), "new owner clip")
         check(!(await g.authorize(audio.last!, at: g.revision)), "new non-owner clip")
         check(!(await g.authorize(Array(one.prefix(6000)), at: g.revision)), "short clip")
+        check(g.lastCheck == "Too short" && g.status.contains("0.7 seconds"), "duration guidance")
         check(!(await g.authorize([Float](repeating: 0, count: 24000), at: g.revision)), "silence")
+        check(g.lastCheck == "Input too quiet", "level guidance")
         check(!(await g.authorize(one + audio.last!, at: g.revision)), "two speakers in one segment")
         g.test()
         check(!(await g.authorize(one, at: g.revision)), "test mode")
+        let original = try Data(contentsOf: file)
+        let adjustment = file.deletingPathExtension().appendingPathExtension("adjustment.json")
+        let priorTicket = g.revision
+        g.improve()
+        check(g.improving && g.mode == .enrolling, "calibration pauses commands")
+        check(!(await g.authorize(one, at: priorTicket)) && g.step == 0, "stale microphone buffer")
+        g.cancel()
+        check(g.mode == .active && !FileManager.default.fileExists(atPath: adjustment.path), "cancel adjustment")
+        g.improve()
+        for i in order.prefix(4) {
+            check(!(await g.authorize(audio[i], at: g.revision)), "adjustment cannot run actions")
+        }
+        if g.mode == .enrolling { _ = await g.authorize(audio[order.last!], at: g.revision) }
+        check(g.mode == .confirm && g.improving, "holdout required for adjustment")
+        g.save()
+        check(g.mode == .active && FileManager.default.fileExists(atPath: adjustment.path), "adjustment saved")
+        check(try Data(contentsOf: file) == original, "preserve enrollment and memory binding")
+        g.unload()
+        g.prepare(enc)
+        check(await g.authorize(audio[order.last!], at: g.revision), "matching after reload")
+        check(!(await g.authorize(audio.last!, at: g.revision)), "different voice after adjustment")
         if CommandLine.arguments.contains("--pipeline") {
             let gate2 = OwnerVoice(file: file)
             let session = UnifiedVoiceSession(kind: .parakeet, gate: gate2)
@@ -106,6 +129,7 @@ import SkyfallVoice
             session.stop()
         }
         g.remove()
+        check(!FileManager.default.fileExists(atPath: adjustment.path), "remove adjustment")
         check(g.mode == .locked && !FileManager.default.fileExists(atPath: file.path), "forget")
         try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
         func element(_ name: String, _ role: String = "AXTextField") -> Element {

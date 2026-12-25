@@ -183,6 +183,13 @@ final class Rig: @unchecked Sendable {
             if app.bundleId == "com.apple.calculator" {
                 self.calculator("0")
                 self.driver.targetOverride = TargetInfo(appName: self.app, pid: self.pid, location: self.location)
+            } else if app.bundleId == "com.apple.iCal" {
+                self.bundle = app.bundleId
+                self.app = app.name
+                self.pid = 1_500_041
+                self.location = "Calendar"
+                self.screen.setElements([Self.el("AXButton", "Today", "today")])
+                self.driver.targetOverride = TargetInfo(appName: self.app, pid: self.pid, location: self.location)
             } else {
                 return LiveOpenedApp(ok: false)
             }
@@ -283,6 +290,27 @@ final class OwnerTimes: @unchecked Sendable {
             }
             checks += 1
             fflush(stdout)
+        }
+        // The intent classifier alone cannot tell us whether a request actually
+        // reached the app launcher. Exercise both entry points with a fake opener.
+        for (text, spoken) in [
+            ("open my calendar", false), ("Open my calendar.", true),
+            ("Please open my Calendar app for me.", true),
+            ("Hey Skyfall, open my calendar.", true),
+            ("Could you pull up my calendar, please?", false),
+        ] {
+            let launch = Rig()
+            launch.note("Unrelated text")
+            let result = await launch.run(text, ownerAt: spoken ? .now : nil)
+            check(launch.opened == ["Calendar"] && launch.poster.events.isEmpty && result.hasPrefix("completed"),
+                  "app launch " + text, result)
+        }
+        for filename in ["Calendar.txt", "My Calendar.txt"] {
+            let launch = Rig()
+            launch.folder([filename])
+            let result = await launch.run("Open my calendar")
+            check(launch.opened.isEmpty && launch.poster.events.isEmpty && result.contains("app or a file"),
+                  "Finder conflict " + filename, result)
         }
         let rig = Rig()
         let folder = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).deletingLastPathComponent()

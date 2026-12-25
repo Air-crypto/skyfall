@@ -1856,7 +1856,7 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
             processDecodedFinal("Stop.", decodeMs: decodeMs, started: started)
             return
         }
-        guard let forUs = addressed(trimmed) else {
+        guard let addressedText = addressed(trimmed) else {
             vadDebugLog("final: no wake phrase, dropped")
             withLock {
                 sealTimelineLocked(reason: "no-wake-phrase")
@@ -1864,6 +1864,10 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
             }
             return
         }
+        // In hands-free mode people can still address Skyfall by name. Strip
+        // only an exact leading address before applying the conversation filter.
+        let forUs = voiceSettings.activation == .handsFree
+            ? OwnerRequest.withoutAddress(addressedText) : addressedText
         if forUs.isEmpty {
             send(.transcriptFinal(trimmed))
             withLock { sealTimelineLocked(reason: "wake-phrase") }
@@ -5924,7 +5928,9 @@ extension RealSession {
         }
         let instead = LocalText.has(#"^(?:(?:actually|no|sorry)[, ]+)?(?:make that|make it|i meant|use) "#, c)
         if PersonalCommands.isHistoryLabel(c) { return stop("Use Undo or Redo yourself in the intended app.") }
-        let canRead = PersonalIntent.contextual(text)
+        // Polite app launches often end in a question mark. Resolve a whole,
+        // explicit app command before classifying it as a document question.
+        let canRead = PersonalIntent.contextual(text) && PersonalIntent.app(text) == nil
         let rawNumber = LocalText.has(
             #"^(?:[0-9]+|add|subtract|multiply|divide|double(?![ -]click)|triple|halve|increase|decrease|minus|plus|times|calculate|compute|evaluate|take away)\b"#,
             c)
@@ -6054,17 +6060,17 @@ extension RealSession {
         if steps.isEmpty {
             let pair = LocalNavigation.split(c)
             let exactApp = PersonalIntent.app(pair.0)
-            let requestName = PersonalCommands.named(PersonalCommands.command(pair.0))?.name ?? ""
+            let requestNames = PersonalIntent.conflictingNames(pair.0, app: exactApp)
             let fileConflict =
-                finder && !requestName.isEmpty
+                finder && !requestNames.isEmpty
                 && elements.contains { e in
                     guard e.enabled, e.menu == nil, e.dialog == nil,
                         personalFixture || PersonalCommands.url(e)?.isFileURL == true
                     else { return false }
-                    return [
+                    return !requestNames.isDisjoint(with: [
                         PersonalCommands.words(e.label),
                         PersonalCommands.words((e.label as NSString).deletingPathExtension),
-                    ].contains(requestName)
+                    ])
                 }
             if let app = exactApp, app.bundleId != "com.apple.finder",
                 !fileConflict && !LocalNavigation.explicitFile(pair.0)

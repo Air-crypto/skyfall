@@ -77,6 +77,23 @@ import Foundation
         }
         let notes = AppRef(bundleId: "com.apple.Notes", name: "Notes")
         let calc = AppRef(bundleId: "com.apple.calculator", name: "Calculator")
+        let calendar = AppRef(bundleId: "com.apple.iCal", name: "Calendar")
+        for request in [
+            "open my calendar", "Open up my Calendar app for me.", "Could you pull up my calendar, please?",
+            "Launch the Calendar application", "Can you please open my calendar?",
+        ] {
+            check(PersonalIntent.names(calendar, in: request), request)
+        }
+        for request in [
+            "Open my Calendar.txt", "open my Calendar dot pdf", "open my calendar folder",
+            "open my calendar file in Finder", "Open my calendar and erase it", "open my calendar invite",
+            "I asked him to open my calendar", "read my Calendar", "open my cal",
+        ] {
+            check(PersonalIntent.app(request) == nil, "no implicit app " + request)
+        }
+        check(OwnerRequest.withoutAddress("Hey Skyfall, open Calendar.") == "open Calendar.", "addressed")
+        check(OwnerRequest.withoutAddress("Type Skyfall, open Calendar.") == "Type Skyfall, open Calendar.",
+              "literal text")
         for request in [
             "Open Bench notes.txt and tell me the pickup code.", "Open the file named Notes", "Find Notes on disk",
             "tell me about Notes", "Press Command O", "Switch to Bench Notes", "Open Notes.txt", "Read my Notes",

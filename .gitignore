@@ -35,6 +35,7 @@ __pycache__/
 *.mp4
 *.sealed
 owner.json
+owner.adjustment.json
 *.jsonl
 *.log
 *.sqlite*

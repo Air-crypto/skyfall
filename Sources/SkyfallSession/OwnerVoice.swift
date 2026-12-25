@@ -1,4 +1,5 @@
 import Combine
+import CryptoKit
 import Foundation
 import SkyfallVoice
 
@@ -19,6 +20,9 @@ import SkyfallVoice
     @Published public private(set) var heard = false
     @Published public private(set) var lastMatch: Bool?
     @Published public private(set) var hasProfile = false
+    @Published public private(set) var improving = false
+    @Published public private(set) var lastCheck: String?
+    private var original: [Float]?
     private var profile: [Float]?
     private var samples = [[Float]]()
     private var encoder: SpeakerEncoder?
@@ -28,6 +32,18 @@ import SkyfallVoice
     private struct Stored: Codable {
         var model: String
         var reference: [Float]
+    }
+    // Keep the original enrollment intact. Recent conversations are bound to
+    // its exact bytes. An adjustment never becomes a new enrollment anchor.
+    private struct Adjustment: Codable {
+        var enrollment: Data
+        var sampleMean: [Float]
+    }
+    private var adjustment: URL { file.deletingPathExtension().appendingPathExtension("adjustment.json") }
+    private func adjusted(_ vector: [Float], anchor: [Float]) -> [Float]? {
+        guard vector.count == anchor.count, let clean = SpeakerEncoder.normalized(vector),
+              SpeakerEncoder.score(clean, anchor) >= 0.42 else { return nil }
+        return SpeakerEncoder.mean([clean, anchor])
     }
     init(file: URL? = nil) {
         self.file =
@@ -49,7 +65,14 @@ import SkyfallVoice
             saved.model == SpeakerEncoder.fingerprint, saved.reference.count == engine.dimension,
             let vector = SpeakerEncoder.normalized(saved.reference)
         {
+            original = vector
             profile = vector
+            if let extra = try? Data(contentsOf: adjustment),
+               let saved = try? JSONDecoder().decode(Adjustment.self, from: extra),
+               saved.enrollment == Data(SHA256.hash(data: data)),
+               let combined = adjusted(saved.sampleMean, anchor: vector) {
+                profile = combined
+            }
             hasProfile = true
             if mode != .enrolling && mode != .confirm && mode != .testing {
                 mode = .active
@@ -68,7 +91,10 @@ import SkyfallVoice
         timeout = nil
         revision &+= 1
         encoder = nil
+        original = nil
         profile = nil
+        lastCheck = nil
+        improving = false
         samples.removeAll()
         step = 0
         lastMatch = nil
@@ -80,6 +106,17 @@ import SkyfallVoice
 
     public func begin() {
         guard ready, !hasProfile else { return }
+        startSamples(improve: false)
+    }
+    /// The profile panel requires macOS device-owner authentication first.
+    public func improve() {
+        guard ready, hasProfile, original != nil, mode == .active || mode == .testing else { return }
+        startSamples(improve: true)
+    }
+    private func startSamples(improve: Bool) {
+        improving = improve
+        lastCheck = nil
+        lastMatch = nil
         samples = []
         step = 0
         revision += 1
@@ -92,13 +129,16 @@ import SkyfallVoice
         }
     }
     public func test() {
-        guard profile != nil else { return }
+        guard profile != nil, mode == .active else { return }
         revision += 1
+        lastCheck = nil
         mode = .testing
         lastMatch = nil
         status = "Test mode. Speak a command. Nothing will run."
     }
     public func cancel() {
+        improving = false
+        lastCheck = nil
         timeout?.cancel()
         timeout = nil
         samples = []
@@ -111,6 +151,22 @@ import SkyfallVoice
     public func save() {
         guard mode == .confirm, samples.count == 3, let vector = SpeakerEncoder.mean(samples) else { return }
         do {
+            if improving {
+                guard let original, let combined = adjusted(vector, anchor: original) else { return }
+                let data = try Data(contentsOf: file)
+                let saved = try JSONDecoder().decode(Stored.self, from: data)
+                guard saved.model == SpeakerEncoder.fingerprint,
+                      SpeakerEncoder.normalized(saved.reference) == original else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                let record = Adjustment(enrollment: Data(SHA256.hash(data: data)), sampleMean: vector)
+                try JSONEncoder().encode(record).write(to: adjustment, options: .atomic)
+                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: adjustment.path)
+                profile = combined
+                cancel()
+                status = "Match improved. Test a normal request now."
+                return
+            }
             let dir = file.deletingLastPathComponent()
             try FileManager.default.createDirectory(
                 at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -119,13 +175,15 @@ import SkyfallVoice
             guard !FileManager.default.fileExists(atPath: file.path) else { throw CocoaError(.fileWriteFileExists) }
             try data.write(to: file, options: .withoutOverwriting)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+            original = SpeakerEncoder.normalized(vector)
             profile = vector
             hasProfile = true
             cancel()
-        } catch { status = "Could not save locally. Voice commands remain locked." }
+        } catch { status = "Could not save locally. Cancel and try again." }
     }
     public func remove() {
         do {
+            if FileManager.default.fileExists(atPath: adjustment.path) { try FileManager.default.removeItem(at: adjustment) }
             if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
             if file.standardizedFileURL
                 == LocalDraft.realRoot.appendingPathComponent("owner.json").standardizedFileURL
@@ -133,6 +191,7 @@ import SkyfallVoice
                 RecentMemory.shared.clear()
             }
             profile = nil
+            original = nil
             hasProfile = false
             cancel()
         } catch { status = "Could not remove the saved profile." }
@@ -141,19 +200,56 @@ import SkyfallVoice
     // Check the entire utterance and also windows of longer commands. Never pass
     // an accepted first speaker's approval on to a second segment.
     nonisolated static func matches(_ audio: [Float], encoder: SpeakerEncoder, reference: [Float]) -> Bool {
-        guard let v = encoder.encode(audio),
-            SpeakerEncoder.score(v, reference) >= (audio.count < 22400 ? 0.54 : 0.49)
-        else { return false }
+        evaluate(audio, encoder: encoder, reference: reference) == .matched
+    }
+    enum Verdict: Equatable, Sendable {
+        case short, long, quiet, unreadable, different, inconsistent, matched
+
+        var summary: String {
+            switch self {
+            case .short: return "Too short"
+            case .long: return "Too long"
+            case .quiet: return "Input too quiet"
+            case .unreadable: return "Audio unclear"
+            case .different: return "Voice didn’t match"
+            case .inconsistent: return "Part didn’t match"
+            case .matched: return "Voice matched"
+            }
+        }
+        func message(samples: Int) -> String {
+            let length = String(format: "%.2f s", Double(samples) / 16000)
+            let action: String
+            switch self {
+            case .short: action = "Speak continuously for at least 0.7 seconds."
+            case .long: action = "Try a shorter request."
+            case .quiet: action = "Move closer or check your input level."
+            case .unreadable: action = "Check your microphone and try again."
+            case .different: action = "Use your usual microphone or choose Improve match."
+            case .inconsistent: action = "Pause other audio and repeat in one steady voice."
+            case .matched: action = ""
+            }
+            return "\(summary) (\(length))." + (action.isEmpty ? "" : " " + action)
+        }
+    }
+    nonisolated static func evaluate(
+        _ audio: [Float], encoder: SpeakerEncoder, reference: [Float]
+    ) -> Verdict {
+        if audio.count < 11200 { return .short }
+        if audio.count > 320000 { return .long }
+        guard let v = encoder.encode(audio) else {
+            return audio.reduce(Float(0), { $0 + $1 * $1 }) <= Float(audio.count) * 0.000002 ? .quiet : .unreadable
+        }
+        guard SpeakerEncoder.score(v, reference) >= (audio.count < 22400 ? 0.54 : 0.49) else { return .different }
         if audio.count >= 43200 {
             let n = 25600
             let last = audio.count - n
             for start in Set(Array(stride(from: 0, through: last, by: 19200)) + [last]) {
                 guard let part = encoder.encode(Array(audio[start..<(start + n)])),
                     SpeakerEncoder.score(part, reference) >= 0.32
-                else { return false }
+                else { return .inconsistent }
             }
         }
-        return true
+        return .matched
     }
     func authorize(_ audio: [Float], at ticket: Int) async -> Bool {
         guard ticket == revision, let encoder, !Task.isCancelled else { return false }
@@ -178,7 +274,16 @@ import SkyfallVoice
                 }
             }
             if step == 3 {
-                let ref = SpeakerEncoder.mean(samples)!
+                guard let mean = SpeakerEncoder.mean(samples) else { return false }
+                let ref: [Float]
+                if improving {
+                    guard let original, let combined = adjusted(mean, anchor: original) else {
+                        cancel()
+                        status = "Samples differed too much from enrollment. Original profile kept."
+                        return false
+                    }
+                    ref = combined
+                } else { ref = mean }
                 let ok = await Task.detached { Self.matches(audio, encoder: encoder, reference: ref) }.value
                 guard revision == ticket, !Task.isCancelled else { return false }
                 guard ok else {
@@ -197,17 +302,18 @@ import SkyfallVoice
             return false
         case .active, .testing:
             guard let profile else { return false }
-            let ok = await Task.detached(priority: .userInitiated) {
-                Self.matches(audio, encoder: encoder, reference: profile)
+            let result = await Task.detached(priority: .userInitiated) {
+                Self.evaluate(audio, encoder: encoder, reference: profile)
             }.value
             guard revision == ticket, !Task.isCancelled else { return false }
+            let ok = result == .matched
             lastMatch = ok
+            lastCheck = result.summary
+            status = result.message(samples: audio.count)
             if mode == .testing {
-                status =
-                    ok ? "Matched your voice. No action taken." : "Ignored. Too short, noisy or a different voice."
+                if ok { status += " Test only. No action taken." }
                 return false
             }
-            status = ok ? "Voice matched." : "Ignored. Too short, noisy or a different voice."
             return mode == .active && ok
         }
     }

@@ -1406,6 +1406,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var resumeInput = false
     private var sessionButton: NSMenuItem?
     private var sessionDetail: NSMenuItem?
+    private var voiceDetail: NSMenuItem?
     private var showItem: NSMenuItem?
     private var voiceItem: NSMenuItem?
     private var clockTimer: Timer?
@@ -2454,6 +2455,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             sessionButton = add("Start Skyfall", #selector(sessionToggle))
             sessionDetail = menu.addItem(withTitle: "Paused · Microphone off", action: nil, keyEquivalent: "")
             sessionDetail?.isEnabled = false
+            voiceDetail = menu.addItem(withTitle: "", action: nil, keyEquivalent: "")
+            voiceDetail?.isEnabled = false
+            voiceDetail?.isHidden = true
             menu.addItem(.separator())
         }
         showItem = add("Show Skyfall", #selector(toggleBar))
@@ -2588,6 +2592,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if sessionDetail?.title != line { sessionDetail?.title = line }
         sessionDetail?.toolTip = "Only a verified voice request resets the five-minute timer."
+        let gate = OwnerVoice.shared
+        let detail: String?
+        if !active || !snapshot.micEnabled { detail = nil }
+        else if gate.mode == .testing { detail = "Testing voice · Commands paused" }
+        else if gate.mode == .enrolling || gate.mode == .confirm { detail = "Enrollment · Commands paused" }
+        else if gate.mode == .locked { detail = "Voice locked · Open Voice profile…" }
+        else { detail = gate.lastCheck.map { "Last voice check · " + $0 } }
+        voiceDetail?.isHidden = detail == nil
+        if let detail {
+            voiceDetail?.title = detail
+            voiceDetail?.toolTip = gate.status
+        }
         muteMenuItem?.isHidden = !active
         showItem?.isHidden = !active
         resetMenuItem?.isHidden = !active || !panels.hasCustomHUDPosition

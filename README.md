@@ -14,6 +14,8 @@ Skyfall opens paused. Choose **Start Skyfall** in the menu bar for five minutes 
 2. Review the model terms and download about 3.7 GB of local models. Allow microphone input for speech, screen recording for screen context and Accessibility for actions.
 3. Choose **Start Skyfall** in the menu bar, then **Voice profile… → Start enrollment**. Read the prompts and save your voice. Try **Test my voice** with actions disabled.
 
+Try “Open my calendar.” If a spoken request gets no response, check the last voice result in the menu bar. **Voice profile… → Improve match…** lets you adjust your profile for your usual microphone. [Troubleshooting](docs/build.md#troubleshooting) covers common causes.
+
 The app is self-signed and has no Apple notarization. macOS may block the first launch. Check the download against the release checksum and review [Apple’s advice on opening downloaded apps](https://support.apple.com/en-us/102445) before choosing whether to proceed.
 
 **Updates** come from this repository. Skyfall checks daily while running, verifies the signed feed and disk image, and installs while paused or when you quit. Use **Check for Updates…** in the menu bar or change the defaults in **Settings → About**. Keeping the same app identity and location helps macOS retain permissions. Changing editions or signing certificates can require new grants.

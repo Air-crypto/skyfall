@@ -32,6 +32,23 @@ private struct OwnerPanelView: View {
     @ObservedObject var gate = OwnerVoice.shared
     @State var warning = ""
     @State var hasAccess = false
+    @State var authenticating = false
+    private func improveMatch() {
+        guard !authenticating else { return }
+        warning = ""
+        authenticating = true
+        let revision = gate.revision
+        Task { @MainActor in
+            defer { authenticating = false }
+            do {
+                guard try await LAContext().evaluatePolicy(
+                    .deviceOwnerAuthentication,
+                    localizedReason: "Adjust your Skyfall voice match with new samples"),
+                    gate.revision == revision else { return }
+                gate.improve()
+            } catch { warning = "Profile kept." }
+        }
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
             HStack(spacing: 14) {
@@ -54,7 +71,7 @@ private struct OwnerPanelView: View {
                     .disabled(gate.mode == .enrolling || gate.mode == .confirm)
             }
             if gate.mode == .enrolling {
-                Text("Read aloud  ·  \(gate.step+1) of 4").font(.headline)
+                Text((gate.improving ? "Improve match" : "Read aloud") + "  ·  \(gate.step+1) of 4").font(.headline)
                 ProgressView(value: Double(gate.step), total: 4)
                 Text(OwnerVoice.phrases[gate.step]).font(.title3.weight(.medium)).fixedSize(
                     horizontal: false, vertical: true)
@@ -70,7 +87,9 @@ private struct OwnerPanelView: View {
                     "Try “now open it” and a longer request. Have someone else try too. Commands stay paused until you finish or close this window."
                 )
             } else if gate.mode == .confirm {
-                Text("Three samples and a separate voice check are complete.").font(.headline)
+                Text(gate.improving
+                    ? "Save only if you spoke all four phrases. Your original profile stays on this Mac."
+                    : "Three samples and a separate voice check are complete.").font(.headline)
             } else if !gate.hasProfile {
                 Text(
                     "Choose a quiet room and use your usual microphone. Read three sentences at your normal pace, then a fourth to check the match."
@@ -86,7 +105,7 @@ private struct OwnerPanelView: View {
             )
             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
-                if gate.hasProfile && gate.mode != .testing {
+                if gate.hasProfile && (gate.mode == .active || gate.mode == .locked) {
                     Button("Remove profile…", role: .destructive) {
                         Task { @MainActor in
                             do {
@@ -100,13 +119,19 @@ private struct OwnerPanelView: View {
                         }
                     }
                 }
+                if gate.mode == .active || gate.mode == .testing {
+                    Button("Improve match…") { improveMatch() }
+                        .disabled(authenticating)
+                        .help("Read four phrases using your usual microphone. The original enrollment stays intact.")
+                }
                 Spacer()
                 switch gate.mode {
                 case .enrolling: Button("Cancel") { gate.cancel() }
                 case .testing: Button("Finish test") { gate.cancel() }.buttonStyle(.borderedProminent)
                 case .confirm:
                     Button("Discard") { gate.cancel() }
-                    Button("Save my voice") { gate.save() }.buttonStyle(.borderedProminent)
+                    Button(gate.improving ? "Save adjustment" : "Save my voice") { gate.save() }
+                        .buttonStyle(.borderedProminent)
                 case .active: Button("Test my voice") { gate.test() }.buttonStyle(.borderedProminent)
                 case .locked:
                     Button("Start enrollment") { gate.begin() }.buttonStyle(.borderedProminent).disabled(
