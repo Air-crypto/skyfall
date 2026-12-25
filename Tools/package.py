@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+import sparkle
 from build import build
 from build_reader import LIBS, LICENSES, READER, build_reader
 from build_reader import verify as verify_reader
@@ -18,6 +19,10 @@ from runtime import BUILD, ROOT, RUNTIME, digest, manifest, require, verify_file
 # Keep the identifier compatible with existing local permissions and preferences.
 IDENTIFIER = "local.skyfall.personal.v2"
 APP = BUILD / "Skyfall.app"
+
+
+VERSION = "0.4.0"
+BUILD_NUMBER = 100
 
 
 def metadata():
@@ -31,8 +36,8 @@ def metadata():
         "CFBundleLocalizations": ["en", "zh-Hans"],
         "CFBundleName": "Skyfall",
         "CFBundlePackageType": "APPL",
-        "CFBundleShortVersionString": "0.3.1",
-        "CFBundleVersion": "98",
+        "CFBundleShortVersionString": VERSION,
+        "CFBundleVersion": str(BUILD_NUMBER),
         # Ask the allocator to return unused pages after the voice stack stops.
         "LSEnvironment": {"MallocSpaceEfficient": "1"},
         "LSMinimumSystemVersion": "27.0",
@@ -64,15 +69,18 @@ def sign(app, identity):
         require(result.returncode == 0, "Unexpected signing identity")
 
 
-def package(reader, identity):
+def package(reader, identity, release=False):
+    if release:
+        require(identity != "-", "Official updates require a stable signing certificate.")
     require(
         identity == "-" or re.fullmatch("[a-fA-F0-9]{40}", identity),
         "Use SIGNING_IDENTITY with a local certificate SHA-1 or '-' for an ad hoc build.",
     )
-    build()
-    speaker_assets()
+    build(release=release)
+    if not release:
+        speaker_assets()
     if reader:
-        build_reader()
+        build_reader(portable=release)
         verify_reader(READER)
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
         stage = Path(tmp) / APP.name
@@ -84,7 +92,19 @@ def package(reader, identity):
         for name, checksum in manifest().items():
             verify_file(contents / name, checksum)
         resources = contents / "Resources"
-        shutil.copyfile(BUILD / "speaker.onnx", resources / "speaker.onnx")
+        info = metadata()
+        if release:
+            # Onboarding installs the speaker model alongside Parakeet. No
+            # biometric model, enrollment or test audio goes in a release.
+            with (resources / "models.lock").open("ab") as output:
+                output.write(b"\n\n" + (ROOT / "config/speaker.lock").read_bytes())
+            shutil.copytree(sparkle.FRAMEWORK, contents / "Frameworks/Sparkle.framework", symlinks=True)
+            shutil.copyfile(sparkle.ROOT / "LICENSE", resources / "Sparkle-LICENSE.txt")
+            info.update(sparkle.options())
+        else:
+            shutil.copyfile(BUILD / "speaker.onnx", resources / "speaker.onnx")
+        for notice in ("onnx-license.txt", "sherpa-license.txt", "litert-license.txt"):
+            shutil.copyfile(ROOT / "licenses" / notice, resources / notice)
         shutil.copyfile(ROOT / "LICENSE", resources / "LICENSE.txt")
         shutil.copyfile(ROOT / "THIRD_PARTY_NOTICES.md", resources / "THIRD_PARTY_NOTICES.md")
         shutil.copyfile(ROOT / "licenses/Speaker-model.txt", resources / "Speaker-model.txt")
@@ -94,7 +114,7 @@ def package(reader, identity):
             for name in LICENSES:
                 shutil.copyfile(READER / name, resources / name)
             shutil.copyfile(ROOT / "licenses/Reader-model.txt", resources / "Reader-model.txt")
-        (contents / "Info.plist").write_bytes(plistlib.dumps(metadata()))
+        (contents / "Info.plist").write_bytes(plistlib.dumps(info))
         (contents / "PkgInfo").write_bytes(b"APPL????")
         sign(stage, identity)
         require(not APP.is_symlink(), "Unexpected destination link")
@@ -115,5 +135,6 @@ if __name__ == "__main__":
     parser.add_argument(
         "--reader", action="store_true", help="Build and include the optional text worker"
     )
+    parser.add_argument("--release", action="store_true", help="Embed the signed GitHub update channel")
     options = parser.parse_args()
-    package(options.reader, os.environ.get("SIGNING_IDENTITY", "-"))
+    package(options.reader or options.release, os.environ.get("SIGNING_IDENTITY", "-"), options.release)

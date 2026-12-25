@@ -2,11 +2,21 @@
 
 **Hands-free Mac control from the menu bar.** Start a session, ask for something, then pick up where you left off. Speech recognition, speaker matching and planning run on Apple silicon.
 
-[Build on macOS](docs/build.md) · [Try a workflow](Examples/README.md) · [Privacy and controls](docs/privacy.md) · [Test results](docs/testing.md)
+**[Download Skyfall for Apple silicon](https://github.com/Air-crypto/skyfall/releases/latest/download/Skyfall.dmg)** · [Release notes and checksums](https://github.com/Air-crypto/skyfall/releases/latest) · [Build from source](docs/build.md) · [Privacy](docs/privacy.md) · [Test results](docs/testing.md)
 
 ![Skyfall in the menu bar when paused and listening, with the floating controls during a task and after a reply](docs/images/skyfall.png)
 
 Skyfall opens paused. Choose **Start Skyfall** in the menu bar for five minutes of hands-free use. A directed request from the enrolled speaker renews the timer. The overlay slips away between requests. **Stop Skyfall** switches off the microphone and releases the local engines.
+
+## Install on macOS 27 or later
+
+1. Download the disk image above. Open it, drag **Skyfall** into **Applications**, then eject the disk image. Launch Skyfall from Applications.
+2. Review the model terms and download about 3.7 GB of local models. Allow microphone input for speech, screen recording for screen context and Accessibility for actions.
+3. Choose **Start Skyfall** in the menu bar, then **Voice profile… → Start enrollment**. Read the prompts and save your voice. Try **Test my voice** with actions disabled.
+
+The app is self-signed and has no Apple notarization. macOS may block the first launch. Check the download against the release checksum and review [Apple’s advice on opening downloaded apps](https://support.apple.com/en-us/102445) before choosing whether to proceed.
+
+**Updates** come from this repository. Skyfall checks daily while running, verifies the signed feed and disk image, and installs while paused or when you quit. Use **Check for Updates…** in the menu bar or change the defaults in **Settings → About**. Keeping the same app identity and location helps macOS retain permissions. Changing editions or signing certificates can require new grants.
 
 ## One task, four requests
 
@@ -31,7 +41,7 @@ A follow-up can reuse a selection, a number, a table or a document reference. If
 
 > **Experimental software.** Voice matching and intent detection can make mistakes. A replay or an instruction addressed to a friend can sound like a command. Start with **Just Show Me**, check the target before allowing actions, and stop listening when you need privacy. [See the safety limits](docs/privacy.md).
 
-## Build and try it
+## Build from source
 
 Requires **macOS 27 or later**, **Apple silicon**, a Swift 6.1-capable Apple toolchain and Python 3.9 or later. From a local checkout, run the following to create an ad hoc test build.
 
@@ -40,7 +50,7 @@ make app
 make test
 ```
 
-The app appears at `.build/Skyfall.app`. For regular use, [build with a stable signing identity](docs/build.md#sign-and-install), install in Applications, then complete model setup and voice enrollment. The fork uses manual source updates.
+The app appears at `.build/Skyfall.app`. For regular use, [build with a stable signing identity](docs/build.md#sign-and-install), install in Applications, then complete model setup and voice enrollment. Local source builds update manually so a release cannot replace your own build.
 
 The first build downloads a pinned upstream runtime and speaker model. Onboarding downloads Gemma and Parakeet. The [optional Qwen reader](docs/build.md#optional-document-reader) runs in a separate local process. No model weights, speech recordings, personal profiles or signing credentials ship in this repository.
 

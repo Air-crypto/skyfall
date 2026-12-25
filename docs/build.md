@@ -1,5 +1,7 @@
 # Build Skyfall
 
+For a ready-to-use app with signed updates, follow the [disk image instructions](../README.md#install-on-macos-27-or-later). No developer tools or Homebrew installation is needed to use the downloaded app.
+
 Use an Apple silicon Mac running macOS 27 or later, a native arm64 terminal, Apple developer tools with Swift 6.1 or later, Python 3.9 or later and Make. The core build uses only the Python standard library. The optional reader adds Homebrew dependencies.
 
 Start from a local checkout in a visible folder. The document reader intentionally skips paths with hidden components. Keep enough free space for the build, around 3.7 GB of onboarding downloads and any models you choose to add.
@@ -61,11 +63,21 @@ make test-reader
 
 The installer checks the digest and refuses to overwrite an existing model. The app checks the weights again before starting the worker. The [notice file](../licenses/Reader-model.txt) identifies the exact model revision.
 
-## Update the local app
+## Updates and release builds
 
-This fork has a separate bundle identifier. Installing the upstream release would switch you back to the upstream app. To keep these features, review the changes to the fork, update the checkout, rebuild with the same signing identity, quit the old app and replace it in Applications. Check that the permissions are still enabled. macOS may require new grants if the code-signing identity changes.
+For a local source build, review changes to this fork, update the checkout, rebuild with the same signing identity, quit the old app and replace it in Applications. This fork has a separate identifier from upstream. Switching between source builds, upstream and this fork’s releases can require new permissions. If you switch from a source build with a bundled speaker model, check **Settings → Models** and complete the voice download.
+
+The downloadable app uses [Sparkle](https://sparkle-project.org/documentation/) with a pinned public key. The app requires a signed feed for its bundle ID and verifies the archive before extraction. Automatic checks and downloads are on by default. An active session delays the automatic restart. An update that is already prepared may still install on quit.
 
 For a non-prompting permission check on the installed app, run `/Applications/Skyfall.app/Contents/MacOS/Skyfall --access-check`. The status may include local window context. Keep the output private.
+
+### Maintainer checklist
+
+1. Keep the app’s signing identity, bundle ID and installation path stable. Retain the separate Sparkle signing key in Keychain. The public key, account label and feed location are in [sparkle.py](../Tools/sparkle.py). An independent fork needs its own feed, identifier and signing keys.
+2. Increment both `VERSION` and `BUILD_NUMBER` in [package.py](../Tools/package.py). Run the [regression tests](testing.md). Install the reader build dependencies above and set `SIGNING_IDENTITY` locally.
+3. Run `make release`. This includes the portable reader, fetches a checksum-pinned Sparkle framework, and adds the speaker model to the first-run download manifest. The release checks verify the app identity, updater callbacks, model manifest, disk image and both Ed25519 signatures. A changed byte must invalidate each signature.
+4. Inspect the image and scan the source and package for private data. Tag the exact commit as `v<version>`. Upload `Skyfall.dmg`, `appcast.xml` and `SHA256SUMS` from `.build/releases/v<version>/` to one draft GitHub release. Check all three hashes before publishing as **Latest**. Preserve the names and signed bytes.
+5. Verify the public download, then test an upgrade from the previous version in Applications. Check the new version, privacy grants and saved settings. Keep prior releases available for recovery.
 
 ## Troubleshooting
 

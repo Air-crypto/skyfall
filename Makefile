@@ -3,7 +3,7 @@ PYTHON ?= python3
 RUN := $(PYTHON) -B
 .DEFAULT_GOAL := app
 .NOTPARALLEL:
-.PHONY: app build reader app-reader test test-voice test-reader replay preview timer timer-renew clean
+.PHONY: app build reader app-reader test test-voice test-reader replay preview timer timer-renew release clean
 
 app:
 	$(RUN) Tools/package.py
@@ -16,6 +16,10 @@ reader:
 
 app-reader:
 	$(RUN) Tools/package.py --reader
+
+release:
+	$(RUN) Tools/package.py --release
+	$(RUN) Tools/release.py
 
 test:
 	$(RUN) Tests/FixtureCheck.py

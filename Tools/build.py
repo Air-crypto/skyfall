@@ -62,6 +62,8 @@ def flags(version="5"):
         "-I",
         BUILD,
         "-enable-bare-slash-regex",
+        "-file-prefix-map", f"{ROOT}=.",
+        "-debug-prefix-map", f"{ROOT}=.",
     ]
 
 
@@ -86,8 +88,11 @@ def sources(name):
     return files
 
 
-def build():
+def build(release=False):
     configure()
+    if release:
+        import sparkle
+        sparkle.prepare()
     toolchain = subprocess.check_output(["xcrun", "swiftc", "--version"])
     state = hashlib.sha256(toolchain + Path(__file__).read_bytes())
     libraries = []
@@ -97,8 +102,13 @@ def build():
     for name in MODULES:
         inputs = sources(name)
         version = "5" if name in BRIDGED else "6"
-        args = [*flags(version), "-whole-module-optimization", "-Onone", "-module-name", name, *inputs]
+        # Absolute Swift input paths can survive in the executable via #filePath,
+        # including in builds using prefix maps. Compile from the checkout root.
+        paths = [path.relative_to(ROOT) for path in inputs]
+        args = [*flags(version), "-whole-module-optimization", "-Onone", "-module-name", name, *paths]
         if name == "SkyfallApp":
+            if release:
+                args += ["-D", "SKYFALL_RELEASE", "-F", sparkle.ROOT, "-framework", "Sparkle"]
             target = BUILD / "Skyfall"
             args += [*libraries, *link("@executable_path/../Frameworks")]
             outputs = [target]
@@ -127,7 +137,7 @@ def build():
         ):
             print("Compiling", name, flush=True)
             stamp.unlink(missing_ok=True)
-            subprocess.run(args, check=True)
+            subprocess.run(args, check=True, cwd=ROOT)
             stamp.write_text(state.hexdigest())
 
 

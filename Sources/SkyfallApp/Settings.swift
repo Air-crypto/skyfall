@@ -55,7 +55,7 @@ enum SettingsTab: String, CaseIterable {
         case .agents: return 640
         case .privacy: return 270
         case .models: return 470
-        case .about: return 410
+        case .about: return 510
         }
     }
 }
@@ -828,10 +828,12 @@ private struct SettingsPane: View {
             }
         }
         Section(l10n.string("about.updates", table: .settings)) {
-            Text(
-                "This edition is built locally. To update, rebuild from reviewed source and use the same signing identity."
-            )
-            .fixedSize(horizontal: false, vertical: true)
+            #if SKYFALL_RELEASE
+                UpdatePreferences()
+            #else
+                Text("Local build. Update by rebuilding from source with the same signing identity.")
+                    .fixedSize(horizontal: false, vertical: true)
+            #endif
             Link(
                 "Based on Skyfall by Kamil Pyć and contributors",
                 destination: URL(string: "https://github.com/PycKamil/skyfall")!)

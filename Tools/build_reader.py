@@ -71,7 +71,7 @@ def cpu_plugin(ggml):
     raise RuntimeError("Missing ggml CPU plugin. See the reader requirements in the README.")
 
 
-def build_reader():
+def build_reader(portable=False):
     require(not BUILD.is_symlink() and not READER.is_symlink(), "Unexpected build link")
     BUILD.mkdir(exist_ok=True)
     brew = Path(output("brew", "--prefix")) / "opt"
@@ -80,7 +80,8 @@ def build_reader():
         llama / "lib" / LIBS[0],
         ggml / "lib" / LIBS[1],
         ggml / "lib" / LIBS[2],
-        cpu_plugin(ggml),
+        # A release is shared across Apple silicon generations. Use the baseline CPU plugin.
+        ggml / "libexec/libggml-cpu-apple_m1.so" if portable else cpu_plugin(ggml),
         ggml / "libexec" / LIBS[4],
         ggml / "libexec" / LIBS[5],
         omp / "lib" / LIBS[6],
@@ -97,6 +98,7 @@ def build_reader():
         run(
             "/usr/bin/clang++",
             "-O2",
+            f"-ffile-prefix-map={ROOT}=.",
             "-std=c++17",
             "-arch",
             "arm64",

@@ -180,7 +180,8 @@ public final class UnifiedVoiceSession {
                 throw UnifiedVoiceSessionError.parakeetUnavailable("\(error)")
             }
             let file = Bundle.main.url(forResource: "speaker", withExtension: "onnx")
-            let encoder = await Task.detached { file.flatMap { SpeakerEncoder(model: $0) } }.value
+                ?? modelsRoot.appendingPathComponent("voice/skyfall-speaker.onnx")
+            let encoder = await Task.detached { SpeakerEncoder(model: file) }.value
             gate.prepare(encoder)
             guard encoder != nil else {
                 throw UnifiedVoiceSessionError.parakeetUnavailable("Speaker check unavailable")

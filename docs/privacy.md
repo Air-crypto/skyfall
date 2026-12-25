@@ -32,7 +32,11 @@ Use **Remember for Two Hours** to control future recall. Turning it off clears t
 
 ## What can leave the Mac
 
-Build and onboarding fetch the files identified in [the notices](../THIRD_PARTY_NOTICES.md). Local inference does not require a hosted model API. Automatic upstream update checking is disabled. A website you visit, a web search you request, or an app you control can still transfer data according to its own settings. Files can also be included in local backups.
+Build and onboarding fetch the files identified in [the notices](../THIRD_PARTY_NOTICES.md). Local inference does not require a hosted model API. A website you visit, a web search you request, or an app you control can still transfer data according to its own settings. Files can also be included in local backups.
+
+The downloadable app checks [this fork’s release feed](https://github.com/Air-crypto/skyfall/releases/latest/download/appcast.xml) daily through Sparkle, even while paused. GitHub and its download servers can see ordinary request details such as IP address and application version. System profiling is off. Voice samples, enrollment, conversations, screen content and file contents stay out of update requests.
+
+In **Settings → About**, turn off automatic downloads to review updates yourself, or turn off daily checks to prevent scheduled update requests. The menu bar still offers a manual check. Source builds made with `make app` or `make app-reader` omit the updater.
 
 The shipping configuration rejects the command-line request relay, diagnostic screen dumps, fixture actions and event logging flags. The read-only permission preflight is retained. Optional coding-agent controls are separate from spoken commands. Leave them disabled unless you have reviewed their scope.
 

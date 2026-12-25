@@ -11,6 +11,7 @@ The build extracts four libraries, the app icon, localization and onboarding res
 | LiteRT LM 0.21.0.dev20261217 and Apple Core AI dispatch 2.6.0.dev20261218 | [Google AI Edge LiteRT](https://github.com/google-ai-edge/LiteRT), Apache-2.0 |
 | sherpa-onnx 2.0.4 C API, including its upstream header | [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx/blob/v2.0.4/LICENSE), Apache-2.0 |
 | ONNX Runtime, supplied with sherpa-onnx | [Microsoft ONNX Runtime](https://github.com/microsoft/onnxruntime/blob/main/LICENSE), MIT |
+| Sparkle 2.11.1 in downloadable releases | [Sparkle](https://github.com/sparkle-project/Sparkle/releases/tag/2.11.1), MIT and bundled third-party notices. The full license ships in `Contents/Resources/Sparkle-LICENSE.txt`. |
 
 ## Model downloads
 
@@ -24,7 +25,7 @@ These artifacts have separate terms. No model weights or sample recordings are s
 | ERes2Net English speaker embeddings at 16 kHz and optional speaker test WAVs | [3D-Speaker](https://github.com/modelscope/3D-Speaker) via [sherpa-onnx speaker assets](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models). See the original publishers for model, dataset and sample terms. |
 | Optional Qwen3.5-4B Q4_K_M | [Qwen](https://huggingface.co/Qwen/Qwen3.5-4B), [GGUF conversion](https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF/tree/8d43d974efc48399cb58957ad49c8b26bf5a109c), Apache-2.0 |
 
-Checksums are in [models.lock](config/models.lock), [assets.json](config/assets.json) and [Reader-model.txt](licenses/Reader-model.txt).
+Checksums are in [models.lock](config/models.lock), [speaker.lock](config/speaker.lock), [assets.json](config/assets.json) and [Reader-model.txt](licenses/Reader-model.txt).
 
 ## Optional local reader
 

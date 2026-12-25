@@ -1,5 +1,7 @@
 # Testing Skyfall
 
+The [release checks](build.md#maintainer-checklist) cover the signed update path separately. Local test builds do not check GitHub for new versions.
+
 These measurements come from a local regression run on Apple silicon with macOS 27. They exercise code paths and known examples. A passing test can mean the assistant safely declined an action. None of the figures below measures broad task success, battery life or live microphone accuracy.
 
 ## Reproduce the checks

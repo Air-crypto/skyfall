@@ -1411,6 +1411,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var clockTimer: Timer?
     private var menuIcon = ""
     private var powerObservers: [NSObjectProtocol] = []
+    #if SKYFALL_RELEASE
+        private var menuTracking = false
+        private var readyToUpdate: Bool {
+            managed && !enabled && !closing && !menuTracking && finishingID == nil
+                && onboarding?.state.isDownloading != true && !store.snapshot.confirming
+                && store.snapshot.request == nil
+        }
+        @objc private func checkForUpdates() { SoftwareUpdates.shared.check() }
+    #endif
     #if SKYFALL_TEST_POWER
         // Compiled only in the off-screen AppKit test executable.
         var powerTestDriver: (any SessionDriver)?
@@ -1444,6 +1453,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func sessionToggle() {
         guard managed, !closing else { return }
+        #if SKYFALL_RELEASE
+            guard !SoftwareUpdates.shared.installing else { return }
+        #endif
         if window.isOpen {
             pauseSession()
             return
@@ -2471,6 +2483,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         typeMenuItem = add(l10n.string("typeRequest", table: .common), #selector(openRequestField))
         menu.addItem(.separator())
         add(l10n.string("menu.settings", table: .app), #selector(openSettings), key: ",")
+        #if SKYFALL_RELEASE
+            if managed && !inspecting {
+                let item = add("Check for Updates…", #selector(checkForUpdates))
+                SoftwareUpdates.shared.start(item: item) { [weak self] in self?.readyToUpdate == true }
+            }
+        #endif
         // Only while an agent is there.
         let agentsItem = NSMenuItem(title: "", action: #selector(openAgentSettings), keyEquivalent: "")
         agentsItem.target = self
@@ -2506,6 +2524,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func menuWillOpen(_ menu: NSMenu) {
+        #if SKYFALL_RELEASE
+            menuTracking = true
+            SoftwareUpdates.shared.refresh()
+        #endif
         guard managed else { return }
         checkExpiry()
         updateMenuState(snapshot: store.snapshot)
@@ -2519,6 +2541,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func menuDidClose(_ menu: NSMenu) {
+        #if SKYFALL_RELEASE
+            menuTracking = false
+        #endif
         clockTimer?.invalidate()
         clockTimer = nil
     }
