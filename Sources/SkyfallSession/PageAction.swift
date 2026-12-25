@@ -13,6 +13,19 @@ struct PageAction: Sendable {
     let revision: String
     let destination: URL?
     let previous: URL?
+    private var requiredValue = ""
+
+    func corrected(_ correction: ConversationalSpeech.Edit) -> PageCommand? {
+        switch (command, correction) {
+        case (.option(let name, let state), .undo): return .option(name, !state)
+        case (.fill(let name, let old), .number(let new)):
+            guard LocalText.has(#"^\d{1,4}$"#, old),
+                case .use(.fill(let label, let value)) = PageCommand.parse("Put " + new + " in the " + name + " field"),
+                label == name, value == new else { return nil }
+            return .fill(name, new)
+        default: return nil
+        }
+    }
     var action: PlannedAction {
         if case .fill(_, let literal) = command { return .type(text: literal, into: element) }
         return .click(element: element, x: element.center.x, y: element.center.y)
@@ -90,7 +103,8 @@ struct PageAction: Sendable {
         case done(String)
         case stop(String)
     }
-    static func prepare(_ command: PageCommand, on s: PersonalSurface, elements: [Element], prior: WorkflowBridge?)
+    static func prepare(_ command: PageCommand, on s: PersonalSurface, elements: [Element], prior: WorkflowBridge?,
+        amending: PageAction? = nil)
         -> Resolution
     {
         let absent = Resolution.stop("I need one matching, available control on this page. Say its full label.")
@@ -154,6 +168,13 @@ struct PageAction: Sendable {
         guard let web = liveArea(node, on: s, url: url), page.webAnchor?.element.isSame(as: web) == true else {
             return .stop("I found a label but couldn’t verify its control in the active page.")
         }
+        var required = ""
+        if let last = amending {
+            guard validPrior, last.address == url, last.revision == rev, last.area.isSame(as: web),
+                last.element.ref?.isSame(as: AXRef(ref)) == true, last.result(on: s) != nil
+            else { return .stop("The previous control or its value changed. I left it alone.") }
+            if case .fill(_, let old) = last.command { required = old }
+        }
         var dest: URL?
         switch command {
         case .link, .chosen, .back:
@@ -175,14 +196,14 @@ struct PageAction: Sendable {
             guard let value = state(node) else { return .stop("I can’t verify that control’s current state.") }
             if value == wanted { return .done("That control is already in the requested state.") }
         case .fill:
-            guard PersonalCommands.attr(ref, "AXValue") as? String == "" else {
+            guard PersonalCommands.attr(ref, "AXValue") as? String == required else {
                 return .stop("I’ll only fill an empty field. I left the existing text alone.")
             }
         }
         return .ready(
             Self(
                 command: command, element: node, area: web, address: url, revision: rev, destination: dest,
-                previous: previous))
+                previous: previous, requiredValue: required))
     }
     func post(_ actual: PlannedAction, on s: PersonalSurface, elements: [Element], safe: () -> Bool) -> Bool {
         guard let ref = element.ref, let target = actual.targetElement?.ref, target.isSame(as: ref),
@@ -201,7 +222,7 @@ struct PageAction: Sendable {
             var settable = DarwinBoolean(false)
             guard case .type(let typed, _) = actual, typed == value,
                 AXUIElementIsAttributeSettable(e, "AXValue" as CFString, &settable) == .success,
-                settable.boolValue, PersonalCommands.attr(e, "AXValue") as? String == "", safe()
+                settable.boolValue, safe(), PersonalCommands.attr(e, "AXValue") as? String == requiredValue
             else { return false }
             return AXUIElementSetAttributeValue(e, "AXValue" as CFString, value as CFString) == .success
         case .radio: guard Self.state(now) == false else { return false }

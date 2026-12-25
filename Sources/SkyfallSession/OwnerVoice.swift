@@ -231,8 +231,42 @@ import SkyfallVoice
             return "\(summary) (\(length))." + (action.isEmpty ? "" : " " + action)
         }
     }
+    /// A single growing utterance has overlapping progress snapshots. Store
+    /// only the most recent passing chunk per position until the span ends.
+    /// Always check the whole clip, any new sound and a shifted end window.
+    final class WindowChecks: @unchecked Sendable {
+        private let lock = NSLock()
+        private var checked: [Int: [Float]] = [:]
+        private var profile: [Float] = []
+        private weak var owner: SpeakerEncoder?
+        /// A louder owner at the end mustn't rescue an earlier conflicting
+        /// speaker. Allow a single marginal score on a short initial prefix.
+        @MainActor private var conflicting = 0
+        @MainActor func checking(_ verdict: Verdict, progress: Bool) -> Verdict {
+            if progress {
+                if verdict == .inconsistent { conflicting = 2 }
+                if verdict == .different { conflicting += 1 }
+            }
+            return conflicting >= 2 ? .inconsistent : verdict
+        }
+
+        func accepts(_ chunk: [Float], at start: Int, encoder: SpeakerEncoder, reference: [Float]) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            if owner !== encoder || reference != profile {
+                checked.removeAll()
+                owner = encoder
+                profile = reference
+            }
+            if checked[start] == chunk { return true }
+            guard let vector = encoder.encode(chunk), SpeakerEncoder.score(vector, reference) >= 0.32
+            else { return false }
+            if start % 19200 == 0 && checked.count < 18 { checked[start] = chunk }
+            return true
+        }
+    }
     nonisolated static func evaluate(
-        _ audio: [Float], encoder: SpeakerEncoder, reference: [Float]
+        _ audio: [Float], encoder: SpeakerEncoder, reference: [Float], windows: WindowChecks? = nil
     ) -> Verdict {
         if audio.count < 11200 { return .short }
         if audio.count > 320000 { return .long }
@@ -243,9 +277,9 @@ import SkyfallVoice
         if audio.count >= 43200 {
             let n = 25600
             let last = audio.count - n
-            for start in Set(Array(stride(from: 0, through: last, by: 19200)) + [last]) {
-                guard let part = encoder.encode(Array(audio[start..<(start + n)])),
-                    SpeakerEncoder.score(part, reference) >= 0.32
+            let checks = windows ?? WindowChecks()
+            for start in Set(Array(stride(from: 0, through: last, by: 19200)) + [last]).sorted() {
+                guard checks.accepts(Array(audio[start..<(start + n)]), at: start, encoder: encoder, reference: reference)
                 else { return .inconsistent }
             }
         }
@@ -254,17 +288,18 @@ import SkyfallVoice
     // A continuous VAD span can run for 30 seconds. Bound each encoder
     // call, overlap the join and require full verification on both halves.
     nonisolated static func liveVerdict(
-        _ audio: [Float], encoder: SpeakerEncoder, reference: [Float]
+        _ audio: [Float], encoder: SpeakerEncoder, reference: [Float], windows: WindowChecks? = nil
     ) -> Verdict {
-        if audio.count <= 320000 { return evaluate(audio, encoder: encoder, reference: reference) }
+        if audio.count <= 320000 { return evaluate(audio, encoder: encoder, reference: reference, windows: windows) }
         guard audio.count <= 496000 else { return .long }
         let middle = audio.count / 2
-        guard matches(Array(audio[..<(middle + 12800)]), encoder: encoder, reference: reference)
+        guard evaluate(Array(audio[..<(middle + 12800)]), encoder: encoder, reference: reference,
+            windows: windows) == .matched
         else { return .inconsistent }
         return evaluate(Array(audio[(middle - 12800)...]), encoder: encoder, reference: reference)
     }
 
-    func authorize(_ audio: [Float], at ticket: Int, progress: Bool = false) async -> Bool {
+    func authorize(_ audio: [Float], at ticket: Int, progress: Bool = false, windows: WindowChecks? = nil) async -> Bool {
         guard ticket == revision, let encoder, !Task.isCancelled else { return false }
         if progress && mode != .active { return false }
         switch mode {
@@ -317,11 +352,12 @@ import SkyfallVoice
         case .active, .testing:
             guard let profile else { return false }
             let live = mode == .active
-            let result = await Task.detached(priority: .userInitiated) {
-                live ? Self.liveVerdict(audio, encoder: encoder, reference: profile)
+            let rawResult = await Task.detached(priority: .userInitiated) {
+                live ? Self.liveVerdict(audio, encoder: encoder, reference: profile, windows: windows)
                     : Self.evaluate(audio, encoder: encoder, reference: profile)
             }.value
             guard revision == ticket, !Task.isCancelled else { return false }
+            let result = windows?.checking(rawResult, progress: progress) ?? rawResult
             let ok = result == .matched
             if progress { return ok && mode == .active }
             lastMatch = ok

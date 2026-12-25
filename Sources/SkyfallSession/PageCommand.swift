@@ -28,7 +28,7 @@ enum PageCommand: Equatable, Sendable {
                 #"\b(?:accept|approve|agree|pay|checkout|check out|delete|order now|bid|sell|confirm|unsubscribe|logout|sign out|subscribe|permit|purchase|place order|credentials|password|security|bank|card number|payment|pin|authorization|download|terms|privacy policy|mfa|account number|disable|enable|permissions|consent|transfer|authorize|donate|book now|apply now|connect wallet|share|sign up|sign in|log in)\b"#,
                 q)
         if LocalText.has(
-            #"^(?:go back|take me back|back|return)(?: to)? (?:the |my )?(?:last|previous|prior) (?:web )?page$|^(?:go back|back) (?:one page|in (?:my |the )?browser)$"#,
+            #"^(?:go back|take me back|back)$|^(?:go back|take me back|back|return)(?: to)? (?:the |my )?(?:last|previous|prior) (?:web )?page$|^(?:go back|back) (?:one page|in (?:my |the )?browser)$"#,
             q)
         {
             return .use(.back)
@@ -83,7 +83,7 @@ enum PageCommand: Equatable, Sendable {
                     !SkyfallCore.isDeniedTypedText(value), RecentExchange.permitted(value),
                     WorkflowTools.validate(value)
                 else { return .decline }
-                return .use(.fill(name, value))
+                return .use(.fill(name, ConversationalSpeech.quantity(name, value: value)))
             }
             if LocalText.has(#"^fill\b|\b(?:text field|field|input box|input field|form|box)\b"#, q) {
                 return .decline

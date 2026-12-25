@@ -102,6 +102,7 @@ final class ActiveRequest: @unchecked Sendable {
     var remembered: RecentExchange?
     var memoryOrigin: String?
     var pendingBridge: WorkflowBridge?
+    var workflowDependency: ConversationalSpeech.Continuation?
     var transientOnly = false
     var expectedAppName: String?
     var expectedPid: Int32 = 0
@@ -1454,6 +1455,9 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
         if withLock({ retired || voiceSession != nil }) { return }
         let kind = voiceEngineKind
         let session = await MainActor.run { UnifiedVoiceSession(kind: kind) }
+        await MainActor.run {
+            session.capturePage = { [weak self] in self?.captureLivePage() }
+        }
         await session.enableLiveTasks(epoch: { [weak self] in self?.liveSpeechEpoch },
             interrupted: { [weak self] in self?.abandonVoiceTasks() })
         await session.setHandler { [weak self] event in
@@ -1475,6 +1479,28 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
         withLock {
             voiceSession = session
             voiceFeeder = feeder
+        }
+    }
+
+    @MainActor private func captureLivePage() -> UnifiedVoiceSession.NavigationCheck? {
+        guard let epoch = liveSpeechEpoch, !isSystemPromptShowing(), !PersonalSessionGuard.locked,
+            withLock({ request == nil && heldFragment == nil && pendingAsk == nil && pendingChoice == nil
+                && voiceTasks.entries.isEmpty && drainingGeneration == nil }),
+            let app = NSWorkspace.shared.frontmostApplication, let id = app.bundleIdentifier,
+            DocumentInput.webApps.contains(id), let name = app.localizedName
+        else { return nil }
+        let at = personalNow
+        let target = TargetInfo(appName: name, pid: app.processIdentifier)
+        let before = PersonalSurface(target)
+        guard !before.dialog, let window = before.window else { return nil }
+        return { [weak self] in
+            guard let self, self.liveSpeechEpoch == epoch,
+                NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid,
+                let proof = self.withLock({ self.request == nil ? self.chain : nil }),
+                proof.at >= at, proof.webPrevious != nil, proof.webLastChange == nil,
+                proof.front.window?.isSame(as: window) == true
+            else { return false }
+            return proof.usable(on: PersonalSurface(target), app: id, now: self.personalNow)
         }
     }
 
@@ -1900,8 +1926,16 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
         }
         // In hands-free mode people can still address Skyfall by name. Strip
         // only an exact leading address before applying the conversation filter.
-        let forUs = voiceSettings.activation == .handsFree
-            ? OwnerRequest.withoutAddress(addressedText) : addressedText
+        let handsFree = voiceSettings.activation == .handsFree
+        let original = handsFree ? OwnerRequest.withoutAddress(addressedText) : addressedText
+        var forUs = original
+        if ownerAt != nil && handsFree && !RequestGate.isStop(original) {
+            guard let intended = ConversationalSpeech.addressedPart(original) else {
+                withLock { heldFragment = nil; sealTimelineLocked(reason: "aside") }
+                return
+            }
+            forUs = ConversationalSpeech.cleaned(intended)
+        }
         if forUs.isEmpty {
             send(.transcriptFinal(trimmed))
             withLock { sealTimelineLocked(reason: "wake-phrase") }
@@ -2000,7 +2034,13 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
             return
         }
         let epoch = withLock { voiceTasks.generation }
-        if let ownerAt, SpokenTasks.independent(trimmed) {
+        let dependency: ConversationalSpeech.Continuation? = {
+            guard ownerAt != nil, withLock({ request != nil || drainingGeneration != nil }),
+                let id = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+            else { return nil }
+            return ConversationalSpeech.continuation(trimmed, in: id)
+        }()
+        if let ownerAt, dependency != nil || SpokenTasks.independent(trimmed) {
             // Request completion may race target recognition. Commit to
             // the active job or the gap before its successor under the
             // same lock as finish(). Never overtake a reserved successor.
@@ -2014,7 +2054,8 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
                 guard voiceTasks.generation == epoch, !retired, micEnabled || personalFixture else { return .invalid }
                 if request == nil && drainingGeneration != epoch { return .ready }
                 guard eligible, request == nil || request === current else { return .busy }
-                return voiceTasks.append(trimmed, at: ownerAt) ? .queued : .busy
+                if dependency != nil && current?.verifiedSpeechAt == nil { return .busy }
+                return voiceTasks.append(trimmed, at: ownerAt, dependency: dependency) ? .queued : .busy
             }
             switch disposition {
             case .queued: send(.statusText("Queued next · Say stop to cancel"))
@@ -2095,7 +2136,9 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
             if held.ownerAt == nil { verifiedAt = nil }
             return held.text.trimmingCharacters(in: CharacterSet(charactersIn: " .,!?:;")) + " " + text
         }
-        let stripped = Self.settledRequest(joined)
+        let correctingPage = verifiedAt != nil && ConversationalSpeech.edit(joined) != nil
+            && withLock { chain?.webLastChange != nil }
+        let stripped = correctingPage ? joined : Self.settledRequest(joined)
         if stripped != joined, RequestGate.isStop(stripped) {
             withLock { sealTimelineLocked(reason: "called-off") }
             return
@@ -2106,7 +2149,20 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
         }
         // "The Owala cup" is no whole request, but it is a whole answer.
         let answers = withLock { pendingChoice != nil } && namesChoice(stripped)
-        if !answers, pointerRequest(for: stripped) == nil,
+        let completePage: Bool = {
+            if verifiedAt != nil, withLock({ chain != nil }),
+                WorkflowIntent.output(WorkflowIntent.normalize(stripped)) == .note { return true }
+            guard verifiedAt != nil, !DialogueFollow.unfinished(stripped),
+                let id = NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
+                DocumentInput.webApps.contains(id) else { return false }
+            if case .plan = PageSequence.parse(stripped, app: id) { return true }
+            if LocalText.has(#"^i meant .+ link[.?!]*$"#, stripped), withLock({ chain?.webPrevious != nil }) {
+                return true
+            }
+            return (stripped.hasSuffix("?") || stripped.hasSuffix(".")) && LocalText.tokens(stripped).count >= 5
+                && ConversationalSpeech.informationQuestion(stripped)
+        }()
+        if !answers, !completePage, !correctingPage, pointerRequest(for: stripped) == nil,
             RequestGate.isFragment(stripped) || DialogueFollow.unfinished(stripped)
         {
             holdFragment(stripped, ownerAt: verifiedAt)
@@ -2353,13 +2409,16 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
     @discardableResult
     private func submit(
         _ text: String, previewOnly: Bool, asWritten: Bool, agent: AgentTask?, link: DialogueFollow? = nil,
-        ownerAt: ContinuousClock.Instant? = nil, queueGeneration: UInt64? = nil, uncertain: Bool = false
+        ownerAt: ContinuousClock.Instant? = nil, queueGeneration: UInt64? = nil, uncertain: Bool = false,
+        dependency: ConversationalSpeech.Continuation? = nil
     ) -> Bool {
         let given =
             agent == nil
             ? SkyfallCore.CustomWords.apply(text.trimmingCharacters(in: .whitespacesAndNewlines)) : text
+        let correctingPage = ownerAt != nil && agent == nil && !asWritten
+            && ConversationalSpeech.edit(given) != nil && withLock { chain?.webLastChange != nil }
         let corrected =
-            asWritten
+            (asWritten || correctingPage)
             ? given
             : (LocalCalculation.correction(given) ?? DialogueFollow.amountCorrection(given)
                 ?? SkyfallCore.withoutCorrectedPart(given))
@@ -2397,6 +2456,7 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
                     agent: agent
                 )
                 active.linkedFrom = link
+                active.workflowDependency = dependency
                 if agent == nil && !asWritten && link == nil { active.originalWords = corrected }
                 active.verifiedSpeechAt = ownerAt
                 active.uncertainFragment = uncertain
@@ -2678,7 +2738,7 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
             guard self.personalFixture || (OwnerVoice.shared.mode == .active && OwnerVoice.shared.revision == revision
                 && !PersonalSessionGuard.locked && !self.isSystemPromptShowing()),
                 self.submit(next.words, previewOnly: false, asWritten: false, agent: nil, ownerAt: next.at,
-                    queueGeneration: next.generation)
+                    queueGeneration: next.generation, dependency: next.dependency)
             else {
                 self.withLock {
                     if self.voiceTasks.generation == next.generation { self.voiceTasks.clear() }
@@ -4065,7 +4125,19 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
         _ active: ActiveRequest, generation: Int, probe: LiveScreenProbe,
         notificationsBefore: Int, postedAt: Double, betweenKeys: Bool, pagePid: pid_t? = nil
     ) async -> LiveSettleOutcome {
-        let silentDeadline = postedAt + (betweenKeys ? min(120, settleTimeoutMs) : settleTimeoutMs)
+        // Native page controls and exact-window returns have an independent
+        // postcondition loop in advancePersonal. Start polling that proof
+        // promptly even if the browser didn't send an AX notification.
+        let verifiesResult = active.withLock { request -> Bool in
+            guard !personalFixture, request.agent == nil, let work = request.managed else { return false }
+            switch work.proof {
+            case .page, .workflow(.resume): return true
+            default: return false
+            }
+        }
+        let silence = verifiesResult ? min(45, settleTimeoutMs) : settleTimeoutMs
+        let quiet = verifiesResult ? min(32, settleQuietMs) : settleQuietMs
+        let silentDeadline = postedAt + (betweenKeys ? min(120, silence) : silence)
         let pollMs = max(1, settlePollMs)
         let loadTimeoutMs = pagePid == nil ? pageLoadTimeoutMs : max(pageLoadTimeoutMs, agentPageLoadTimeoutMs)
         /// Whether to go on waiting for a page.
@@ -4101,7 +4173,7 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
             }
             if let firstAckAt {
                 let rested =
-                    betweenKeys || now - lastChangeAt >= settleQuietMs
+                    betweenKeys || now - lastChangeAt >= quiet
                     || now - firstAckAt >= settleNoisyMs
                 if rested, betweenKeys || !awaitsPage(now) {
                     return .settled(ackMs: ackMs, notifications: seen - notificationsBefore)
@@ -5148,7 +5220,9 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
             send(.statusText("Done"))
             finish(active, .completed)
         case .asked:
-            withLock { voiceTasks.clear() }
+            // Managed steps also use this outcome to deliver a completed
+            // answer. finish checks actual pending asks and choices. Clearing
+            // on every answer here dropped the next in-flight voice span.
             withLock { sealTimelineLocked(reason: "live-asked", force: true) }
             send(.progress(1.0))
             finish(active, .completed)
@@ -5949,6 +6023,16 @@ extension RealSession {
                 ?? stop("I couldn’t resolve that request. What would you like me to do?")
         }
         let app = bundleIdentifier(pid: target.pid)
+        if let dependency = active.workflowDependency {
+            guard let app, let proof = withLock({ chain }), !personalFixture,
+                proof.usable(on: surface, app: app, now: personalNow), personalNow - proof.at < 15,
+                proof.recalled == nil, proof.needsColumn == nil, proof.requestedSelection == nil,
+                dependency == ConversationalSpeech.continuation(text, in: app),
+                dependency == .note ? proof.answer != nil : proof.newFile != nil
+            else { return stop("The source changed or the previous step didn't finish. Please repeat that step.") }
+            return await workflowDecision(active, target: target, elements: elements, surface: surface,
+                history: history, app: app, pageProof: proof) ?? stop("I couldn't verify that follow-up.")
+        }
         if !personalFixture, active.linkedFrom == nil {
             switch RememberedFact.intent(text) {
             case .none: break
@@ -6063,13 +6147,37 @@ extension RealSession {
         }
         // Requests framed as questions can otherwise get consumed as
         // document Q&A even though the user asked for another application.
-        if PersonalIntent.app(text) == nil,
+        let pagePlan: PageSequence.Match = {
+            guard !personalFixture, let app, DocumentInput.webApps.contains(app), PersonalIntent.app(text) == nil
+            else { return .unrelated }
+            if LocalText.has(#"^i meant .+ link[.?!]*$"#, text) {
+                guard active.verifiedSpeechAt != nil, let prior = withLock({ chain }),
+                    prior.webPrevious != nil, personalNow - prior.at < 30,
+                    prior.usable(on: surface, app: app, now: personalNow)
+                else { return .refuse }
+                return PageSequence.parse(LocalText.replace(#"^i meant "#, text, "open "), app: app)
+            }
+            return PageSequence.parse(text, app: app)
+        }()
+        if pagePlan == .unrelated, PersonalIntent.app(text) == nil,
+            WorkflowIntent.output(WorkflowIntent.normalize(text)) == .answer,
             LocalText.has(#"^(?:mind |do me a favou?r|i could use |it(?:['’]d| would) be |i['’]d |(?:can|could|will|would) you )"#, active.originalWords ?? ""),
             !LocalText.has(#"^(?:what|how|which|who|why|where|when|summari[sz]e|read|explain|tell|list|compare|calculate|compute|find|locate|select|highlight)\b"#, c),
             let retry = await reinterpret(active, target: target, elements: elements) { return retry }
         if !personalFixture, let app {
             if DocumentInput.webApps.contains(app), PersonalIntent.app(text) == nil {
-                switch PageSequence.parse(text, app: app) {
+                if active.verifiedSpeechAt != nil, let correction = ConversationalSpeech.edit(text),
+                    let prior = withLock({ chain }), let last = prior.webLastChange {
+                    guard prior.usable(on: surface, app: app, now: personalNow),
+                        personalNow - prior.at < 30, let action = last.corrected(correction)
+                    else { return stop("I can’t verify a recent change to that control.") }
+                    active.withLock { $0.transientOnly = true }
+                    var work = PersonalWork([.page(.use(action))])
+                    work.bridge = prior
+                    work.amending = last
+                    return await nextPersonal(active, work: work, target: target, elements: elements, surface: surface)
+                }
+                switch pagePlan {
                 case .unrelated: break
                 case .refuse:
                     return stop(
@@ -6405,7 +6513,8 @@ extension RealSession {
                 else { return stop("I couldn’t verify that question on the new page.") }
                 return answer
             case .use(let request):
-                switch PageAction.prepare(request, on: surface, elements: elements, prior: work.bridge) {
+                switch PageAction.prepare(request, on: surface, elements: elements, prior: work.bridge,
+                    amending: work.amending) {
                 case .stop(let why): return stop(why)
                 case .done(let message):
                     if !work.queue.isEmpty {
@@ -6792,7 +6901,10 @@ extension RealSession {
                 next.volatile = true
                 next.documents = [updated]
                 next.webPrevious = job.destination != nil ? job.address : job.previous
-                if job.isForm { work.webEdits.append(job) }
+                if job.isForm {
+                    work.webEdits.append(job)
+                    if work.amending == nil { next.webLastChange = job }
+                }
                 guard work.webEdits.allSatisfy({ $0.result(on: surface) != nil }) else {
                     return .blocked("The page changed an earlier field. Check the form. I stopped.")
                 }

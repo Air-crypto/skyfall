@@ -316,6 +316,22 @@ extension LocalQuestion {
             if !LocalText.has(#"\b(?:the time|that time|time shown)\b"#, q) { return nil }
         }
         if !related.isEmpty { candidates = related }
+        // A weekday and an event are independent constraints. Matching just
+        // one of them also selects every other event on the same day.
+        if explicit.isEmpty {
+            let days: Set<String> = ["monday","tuesday","wednesday","thursday","friday","saturday","sunday"]
+            let requested = Set(LocalText.tokens(q0)).intersection(days)
+            if requested.count == 1, let day = requested.first,
+                times.contains(where: { !days.isDisjoint(with: LocalText.tokens($0.context)) })
+            {
+                let onDay = candidates.filter { LocalText.tokens($0.context).contains(day) }
+                guard !onDay.isEmpty else { return nil }
+                let described = topics.subtracting(terms(day))
+                let cues = described.intersection(times.reduce(into: Set<String>()) { $0.formUnion(terms($1.context)) })
+                candidates = onDay.filter { cues.isSubset(of: terms($0.context)) }
+                guard !candidates.isEmpty else { return nil }
+            }
+        }
         let unique = Set(candidates.map(\.minute))
         guard unique.count == 1, let t = unique.first else {
             if related.isEmpty && !topics.isEmpty { return nil }
@@ -344,8 +360,11 @@ extension LocalQuestion {
         let endAsk = LocalText.has(
             #"\b(?:what time|when) (?:should|do|must|would|can|could|to|did|will) (?:we |i |they |you |it |(?:the|a|an) .{0,35} )?(?:be |need to )?(?:finish|end|over|done)\b"#,
             q)
+        let namedDeparture = endKnown && numbers.isEmpty && !anchored
+            && LocalText.has(#"\b(?:what time|when) (?:does|did|will) (?:the )?[\p{L} ]{2,48} leave\b"#, q)
+            && candidates.allSatisfy { LocalText.has(#"\b(?:leave|leaves|departure)\b"#, $0.context) }
         let subtract =
-            wantsStart && !endAsk && (!startKnown || anchored || !numbers.isEmpty)
+            !namedDeparture && wantsStart && !endAsk && (!startKnown || anchored || !numbers.isEmpty)
             && (anchored || startAsk || q.contains("start time") || endKnown || q.contains("earlier"))
         let add =
             wantsEnd && !subtract && (!endKnown || !numbers.isEmpty || q.contains("after"))

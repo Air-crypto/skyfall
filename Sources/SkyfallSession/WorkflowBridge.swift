@@ -21,6 +21,7 @@ struct WorkflowBridge: @unchecked Sendable {
     var justCreated = false
     var volatile = false
     var webPrevious: URL?
+    var webLastChange: PageAction?
     var requestedSelection: LocalFileIdentity?
     var compareProof: SourceChoice.Proof?
     var selectionAtComparison: SourceChoice.Selection?

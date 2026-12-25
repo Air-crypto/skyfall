@@ -218,6 +218,7 @@ struct PersonalWork: @unchecked Sendable {
     }
     var bridge: WorkflowBridge?
     var webEdits = [PageAction]()
+    var amending: PageAction?
     var queue: [Step]
     var proof: Proof?
     var source: PersonalSurface?

@@ -124,8 +124,11 @@ public final class UnifiedVoiceSession {
     private var speechTicket: Int?
     private var speaking = false
     private final class Span {
+        let windows = OwnerVoice.WindowChecks()
         let epoch: UInt64?
         var tasks = SpokenTasks()
+        var candidateLink: String?
+        var navigation: (label: String, arrived: @MainActor () -> Bool)?
         var next = 28800
         var busy = false
         var closed = false
@@ -134,6 +137,8 @@ public final class UnifiedVoiceSession {
     private var span: Span?
     private var streamEpoch: (@MainActor () -> UInt64?)?
     private var abandon: (@MainActor () -> Void)?
+    typealias NavigationCheck = @MainActor () -> Bool
+    var capturePage: (@MainActor () -> NavigationCheck?)?
     func enableLiveTasks(epoch: @escaping @MainActor () -> UInt64?, interrupted: @escaping @MainActor () -> Void) {
         streamEpoch = epoch
         abandon = interrupted
@@ -310,7 +315,7 @@ public final class UnifiedVoiceSession {
                     && (final || !span.closed)
             }
             guard valid() else { return }
-            guard await gate.authorize(speech, at: ticket, progress: !final), valid() else {
+            guard await gate.authorize(speech, at: ticket, progress: !final, windows: span.windows), valid() else {
                 span.tasks.discardHypothesis()
                 if final && !span.tasks.committed.isEmpty && valid() { self.abandon?() }
                 return
@@ -329,7 +334,32 @@ public final class UnifiedVoiceSession {
                 if final && !span.tasks.committed.isEmpty { self.abandon?() }
                 return
             }
-            let ready = span.epoch == nil ? [trimmed] : span.tasks.consume(trimmed, final: final)
+            let ready: [String]?
+            let split = span.epoch != nil && span.tasks.committed.isEmpty
+                ? ConversationalSpeech.linkAndQuestion(trimmed) : nil
+            if let navigation = span.navigation {
+                guard final else { return }
+                // Never replay a dispatched link. Recheck the browser and
+                // destination after receiving the full, verified question.
+                if let split, LocalText.folded(split.link) == navigation.label,
+                    ConversationalSpeech.informationQuestion(split.question),
+                    !DialogueFollow.unfinished(split.question), navigation.arrived()
+                {
+                    ready = [split.question]
+                } else if RequestGate.isStop(trimmed) {
+                    ready = ["stop"]
+                } else { ready = nil }
+            } else if !final, let split {
+                let label = LocalText.folded(split.link)
+                defer { span.candidateLink = label }
+                guard span.candidateLink == label, LocalText.tokens(split.question).count >= 2,
+                    let check = self.capturePage?() else { return }
+                span.navigation = (label, check)
+                ready = [split.link]
+            } else {
+                span.candidateLink = nil
+                ready = span.epoch == nil ? [trimmed] : span.tasks.consume(trimmed, final: final)
+            }
             guard let ready else {
                 self.abandon?()
                 return

@@ -105,7 +105,10 @@ def build(release=False):
         # Absolute Swift input paths can survive in the executable via #filePath,
         # including in builds using prefix maps. Compile from the checkout root.
         paths = [path.relative_to(ROOT) for path in inputs]
-        args = [*flags(version), "-whole-module-optimization", "-Onone", "-module-name", name, *paths]
+        # Audio history, normalization and speaker comparisons run for
+        # every progress snapshot, including in the local test build.
+        level = "-O" if name == "SkyfallVoice" else "-Onone"
+        args = [*flags(version), "-whole-module-optimization", level, "-module-name", name, *paths]
         if name == "SkyfallApp":
             if release:
                 args += ["-D", "SKYFALL_RELEASE", "-F", sparkle.ROOT, "-framework", "Sparkle"]

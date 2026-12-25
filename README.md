@@ -26,7 +26,13 @@ Try “Could you pull up Wikipedia in Safari real quick?” or “Open Calendar,
 
 In hands-free mode, Skyfall listens while acting. When two verified readings agree on a complete step, Skyfall can start an app, open a site or do a self-contained calculation while you continue. It runs one task at a time. Open **Up next** in the menu bar to see waiting tasks. Say “stop” or choose **Cancel Current Request** to cancel pending work. Earlier actions may already have happened.
 
-If a request is unclear, local Gemma can take another pass at the wording. A proposed app or site must match your words and a destination Skyfall can verify. Give the full domain for an unfamiliar site. Your browser decides whether to reuse a tab. Linked workflows, edits and sensitive actions still need a complete request.
+Try “Open the timetable link and tell me when the ferry leaves on Friday.” With the page in front, Skyfall can follow a verified same-site link while you finish the question. You can say “Put that answer in a new TextEdit note” while it reads. The note waits for the answer and a fresh check of the source. “Go back to the original page” returns to the verified window.
+
+For a recent form change, try “Actually, make that six instead” after entering a count, or “Never mind that last change” after checking a box. Skyfall checks the page, control and current value again. These corrections apply to the most recent supported change for up to 30 seconds. A stop cancels pending work and leaves completed actions in place.
+
+If you turn to someone else, say their name first. Say “Skyfall” when you return to your request. Name detection is a heuristic. Overlapping voices may cause the entire request to be ignored. For a private conversation, pause from the menu bar.
+
+If a request is unclear, local Gemma can take another pass at the wording. A proposed app or site must match your words and a destination Skyfall can verify. Give the full domain for an unfamiliar site. Your browser decides whether to reuse a tab. Form edits and sensitive actions still need a complete request.
 
 ## One task, four requests
 

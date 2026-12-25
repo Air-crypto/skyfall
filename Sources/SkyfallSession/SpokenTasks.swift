@@ -85,6 +85,7 @@ struct VoiceTaskQueue {
         let words: String
         let at: ContinuousClock.Instant
         let generation: UInt64
+        let dependency: ConversationalSpeech.Continuation?
     }
     private(set) var entries = [Entry]()
     private(set) var generation: UInt64 = 0
@@ -93,14 +94,18 @@ struct VoiceTaskQueue {
         generation &+= 1
         entries.removeAll()
     }
-    mutating func append(_ words: String, at: ContinuousClock.Instant) -> Bool {
+    mutating func append(_ words: String, at: ContinuousClock.Instant,
+        dependency: ConversationalSpeech.Continuation? = nil) -> Bool {
         guard entries.count < 8 else { return false }
-        entries.append(Entry(words: words, at: at, generation: generation))
+        if let dependency, let last = entries.last {
+            guard dependency == .source && last.dependency == .note else { return false }
+        }
+        entries.append(Entry(words: words, at: at, generation: generation, dependency: dependency))
         return true
     }
     mutating func next(at now: ContinuousClock.Instant) -> Entry? {
         guard let item = entries.first else { return nil }
-        guard now - item.at < .seconds(90) else { clear(); return nil }
+        guard now - item.at < .seconds(item.dependency == nil ? 90 : 15) else { clear(); return nil }
         return entries.removeFirst()
     }
 }

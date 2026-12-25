@@ -26,6 +26,36 @@ import Foundation
         need("Can you click Information?", .link("information"))
         need("Open the details for that one.", .chosen)
         need("Go back to the previous page.", .back)
+        need("Go back.", .back)
+        let schedule = "The ferry leaves at 8:15 AM on Thursday.\nThe ferry leaves at 5:10 PM on Friday.\nThe museum closes at 6 PM on Friday."
+        check(LocalQuestion("What time does the ferry leave on Friday?", text: schedule, history: Dialogue()).times()?.minute == 1030, "event and weekday")
+        check(LocalQuestion("What time does the museum close on Thursday?", text: schedule, history: Dialogue()).times()?.minute == nil, "no cross-day answers")
+        need("Put five in the party size field.", .fill("party size", "5"))
+        need("Put five in the team name field.", .fill("team name", "five"))
+        check(ConversationalSpeech.edit("Oh, actually, make that seven instead.") == .number("7"), "correct count")
+        check(ConversationalSpeech.edit("Actually never mind that last thing.") == .undo, "undo recent control")
+        check(ConversationalSpeech.edit("Make that 6.5") == nil, "no lossy decimal correction")
+        check(ConversationalSpeech.edit("I meant three and send it") == nil, "no added instruction")
+        let chat = "Open the timetable link, hey Morgan, click the map for me. Anyway, Skyfall, when does the desk close on Sunday?"
+        check(ConversationalSpeech.addressedPart(chat) == "Open the timetable link and then when does the desk close on Sunday?", "return to speaker")
+        for phrase in ["Morgan, could you go back?", "Hey Kim, open the map link for me."] {
+            check(ConversationalSpeech.addressedPart(phrase) == nil, "human addressee")
+        }
+        let speech = "Um, could you open the timetable link, and then, uh, tell me what time the bus leaves?"
+        check(ConversationalSpeech.continuation("Okay, put that in a new text edit note.", in: "com.brave.Browser") == .note, "queued note")
+        check(ConversationalSpeech.continuation("Now go back to the web page.", in: "com.apple.TextEdit") == .source, "queued return")
+        check(ConversationalSpeech.continuation("Write a new story in a note.", in: "com.brave.Browser") == nil, "unbound note")
+        var queue = VoiceTaskQueue()
+        let began = ContinuousClock.now
+        check(queue.append("put that in a new note", at: began, dependency: .note), "may queue result")
+        check(!queue.append("put that in a new note", at: began, dependency: .note), "duplicate blocked")
+        check(queue.append("return to the original", at: began, dependency: .source), "may queue return")
+        check(queue.next(at: began + .seconds(16)) == nil && queue.entries.isEmpty, "expired follow-ups")
+        check(ConversationalSpeech.linkAndQuestion(speech)?.question == "what time the bus leaves?", "early navigation")
+        for phrase in ["Click the checkout link then what is the price?", "Open the timetable link then fill in name",
+            "Open the timetable link then what is the price, actually cancel", "Hey Jordan, open the map link then what is the price?"] {
+            check(ConversationalSpeech.linkAndQuestion(phrase) == nil, "no speculative action on \(phrase)")
+        }
         need("Please show the venue details.", .expand("venue details", true))
         need("Collapse travel times", .expand("travel times", false))
         need("Fill in activity with Lake crossing.", .fill("activity", "Lake crossing"))

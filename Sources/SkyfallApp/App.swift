@@ -1915,7 +1915,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             real.threshold = settings.threshold
             // Decide while the user is still finishing the sentence.
             real.speculativeDecide = false
-            real.vadSilenceMs = 530
+            real.vadSilenceMs = 380
             real.pointing = settings.pointing
             real.confirmAppLaunches = settings.confirmAppLaunches
             real.confirmRoutineActions = settings.confirmRoutineActions
