@@ -1,0 +1,38 @@
+[
+  {
+    "path": "Banquet.pdf",
+    "sha256": "46f596948f87d898fc7250cbff6a3dcc4a5c60a9270d393df66df9b301dafe6d"
+  },
+  {
+    "path": "Club.txt",
+    "sha256": "899da8ada1964512d0edc06e20c5a474765594cab57a81bbd7be614b6bf4acf4"
+  },
+  {
+    "path": "Counts.csv",
+    "sha256": "3d1ac8ab28c4f34292aa6996c1910d42ac24883733e7c0cb7f943c8bb96ad4b4"
+  },
+  {
+    "path": "Delivery.png",
+    "sha256": "8228d02d5952e25c59889ba8e85240a782bb858b5b81784e8ab28c8af404c08e"
+  },
+  {
+    "path": "Hall.txt",
+    "sha256": "6ed9e1105031d55f69070d7e20d27bff5bc6cd09debffccbe59532fe24e12e70"
+  },
+  {
+    "path": "Helpers.csv",
+    "sha256": "43e8489bf5364f81fe5c99f9b6c35eb70e7aba4d731ac9597488ef0da9add6ae"
+  },
+  {
+    "path": "Loft.txt",
+    "sha256": "6545f9e9b48e519606a1d6b170186d8d5658643f4d7b58b5d659871ce4beaa9d"
+  },
+  {
+    "path": "Rental.txt",
+    "sha256": "39e70b74a9a1e8dc4ec14c4fbc3e3c53478dc1737cf2451d03ba7dceae3579ab"
+  },
+  {
+    "path": "Toast.md",
+    "sha256": "32569af474e055e8a841690672f2bad3bc914bc08a80fab84cc7d3846423f5d0"
+  }
+]

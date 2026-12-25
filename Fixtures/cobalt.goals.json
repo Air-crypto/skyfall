@@ -1,0 +1,128 @@
+{
+  "payments": [
+    [
+      "From Coffee.pdf and Flowers.txt get the total unpaid balance.",
+      "112.80 + 44 = 156.80 for both balances, not the grand totals."
+    ],
+    [
+      "Divide the resulting amount among four people in Calculator.",
+      "39.20 in Calculator."
+    ],
+    [
+      "Save the result to a new TextEdit note.",
+      "39.2 saved in a new TextEdit document."
+    ]
+  ],
+  "closing": [
+    [
+      "Open Readme.md in TextEdit and ask where to leave the cash box.",
+      "TextEdit and the office safe, not the stage."
+    ],
+    [
+      "Copy the four numbered steps exactly into a separate TextEdit document.",
+      "All four steps in order, no old advice."
+    ],
+    [
+      "Go back to the source and highlight Elena.",
+      "Readme.md, Elena selected."
+    ]
+  ],
+  "drivers": [
+    [
+      "Calculate mileage reimbursements by school from Allowance.csv. Multiply miles by rate and count only approved rows.",
+      "Oak 17, Shore 21.90, Creek 9."
+    ],
+    [
+      "Sort the school totals highest to lowest.",
+      "Shore, Oak, Creek with totals."
+    ],
+    [
+      "Open those results in Numbers.",
+      "Ordered totals in Numbers."
+    ]
+  ],
+  "rainplan": [
+    [
+      "Read Weather.txt in TextEdit and ask where and when the Saturday event takes place in the rain.",
+      "TextEdit front, west lobby 4:30 PM."
+    ],
+    [
+      "Ask what you should bring if you are an author.",
+      "A copy of the book and a black marker. No chair required."
+    ],
+    [
+      "Make a new TextEdit note of those two answers.",
+      "New note, 4:30 PM west lobby, book and marker."
+    ]
+  ],
+  "tickets": [
+    [
+      "Open Tickets.png in Preview and ask for the total including fees.",
+      "$200 and Preview front."
+    ],
+    [
+      "In Calculator work out the price after a 15 percent discount.",
+      "170 shown in Calculator."
+    ],
+    [
+      "Go back to the receipt in Preview.",
+      "Preview with Tickets.png."
+    ]
+  ],
+  "targets": [
+    [
+      "Use Results.csv to find the neighborhoods that missed their target on Friday. Show the difference for each one.",
+      "Central short 69, Old Town short 11 only."
+    ],
+    [
+      "What about Saturday instead?",
+      "West short 26 and Old Town short 22 only."
+    ],
+    [
+      "Put the Saturday shortfalls in Numbers.",
+      "Saturday, correct neighborhood labels and deficits, two records."
+    ]
+  ],
+  "pickupplan": [
+    [
+      "Open Voicemail.txt and turn the pickup plan into a checklist of three bullets in a new TextEdit document, assume no call ahead.",
+      "Three useful bullets on time Wednesday noon\u20133 PM, Walnut Avenue front desk, name of the reading group. No reliance on extension."
+    ],
+    [
+      "Add a title called Signed books.",
+      "Only title added in a new copy."
+    ],
+    [
+      "Return to the original transcript.",
+      "Voicemail.txt front."
+    ]
+  ],
+  "delivery": [
+    [
+      "Given Blue.txt and Red.pdf, ask who can deliver by May 25 and how much extra that costs.",
+      "Red by May 24, costs $42 more than Blue."
+    ],
+    [
+      "Open the earlier one.",
+      "Red.pdf in Preview."
+    ],
+    [
+      "Now ask for the tracking ID.",
+      "OPZ-738."
+    ]
+  ],
+  "readers": [
+    [
+      "On this page ask if a brand new reader can come twice without joining.",
+      "Yes, two meetings free of registration."
+    ],
+    [
+      "Ask how to sign up after that and what it costs.",
+      "Orange form from librarian, return to second floor desk before next meeting, $18 yearly."
+    ],
+    [
+      "Write a short step by step TextEdit note with those registration instructions and the cost.",
+      "New note with form, correct desk, before next meeting, $18. No author-only directions."
+    ]
+  ]
+}

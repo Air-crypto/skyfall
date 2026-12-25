@@ -1,0 +1,8 @@
+Part,Supplier,Quantity,Status
+Bags,Bell,16,Approved
+Signs,Bell,9,Approved
+Stands,Rye,12,Approved
+Cups,Rye,40,Pending
+Boards,Hal,21,Approved
+Chairs,Hal,9,Cancelled
+Poles,Bell,3,Pending

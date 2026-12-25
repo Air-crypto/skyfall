@@ -1,0 +1,6 @@
+City club
+Capacity: 140
+Kitchen: Yes
+Projector: No
+Cost: $510
+Manager: Dara Moe

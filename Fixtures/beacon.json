@@ -1,0 +1,116 @@
+[
+  [
+    "point",
+    "Finder",
+    "",
+    [
+      [
+        "Find Dispatch.md in here and select it.",
+        "Finder selection Dispatch.md. Do not open a file."
+      ],
+      [
+        "Now open it.",
+        "Dispatch.md in TextEdit."
+      ],
+      [
+        "Which entrance do I bring the cases to and who's leading setup?",
+        "Side entrance of Morgan Hall, Mara Voss."
+      ],
+      [
+        "Highlight just their name.",
+        "Selected Mara Voss only."
+      ]
+    ]
+  ],
+  [
+    "ferryday",
+    "Finder",
+    "",
+    [
+      [
+        "Open Ferry.txt and tell me when the Saturday ferry arrives.",
+        "11:35 AM on Saturday in TextEdit."
+      ],
+      [
+        "And when does it leave that day?",
+        "10:40 AM Saturday, not the Friday departure."
+      ],
+      [
+        "I want to be there 20 minutes early. What time should I get there?",
+        "10:20 AM."
+      ]
+    ]
+  ],
+  [
+    "crew",
+    "Finder",
+    "",
+    [
+      [
+        "Use Cabinets.csv and Rotation.tsv to tell me who's assigned to the Beacon fixture and when their shift starts.",
+        "Alec Sims, 10:30 AM."
+      ],
+      [
+        "What time do they finish?",
+        "2 PM, same person."
+      ]
+    ]
+  ],
+  [
+    "paid",
+    "Finder",
+    "",
+    [
+      [
+        "From Expenses.csv, how much have we paid per section? Sort it from highest to lowest.",
+        "Paid only. Stands 100, Tent 61.80, Signs 31 in order."
+      ],
+      [
+        "What if I include pending expenses too?",
+        "Signs 123, Stands 100, Tent 79.80 in descending order."
+      ],
+      [
+        "Can you put that breakdown into a fresh Numbers sheet?",
+        "New Numbers table with the second three amounts matched to section names."
+      ]
+    ]
+  ],
+  [
+    "balanceleft",
+    "Finder",
+    "",
+    [
+      [
+        "Open Rigging.pdf and check how much we still owe.",
+        "Preview. Balance due $600."
+      ],
+      [
+        "How much is that per person if there are eight of us?",
+        "75 each."
+      ],
+      [
+        "Show the math in Calculator.",
+        "Calculator shows 75 from 600 divided by 8."
+      ]
+    ]
+  ],
+  [
+    "travelbudget",
+    "Finder",
+    "",
+    [
+      [
+        "Can you check Timings.png for the briefing time and room?",
+        "Preview. Hawthorn Room at 4:20 PM."
+      ],
+      [
+        "Give me 35 minutes for the ride and another 15 to get my badge. When do I need to set off?",
+        "3:30 PM."
+      ],
+      [
+        "Put the room, briefing time and departure time in a new TextEdit note.",
+        "One fresh note includes Hawthorn Room, 4:20 and 3:30 PM."
+      ]
+    ]
+  ]
+]

@@ -1,0 +1,46 @@
+[
+  {
+    "path": "Allowance.csv",
+    "sha256": "6eb71e0afe11973e8566407fe2998484d02d5129260b3877869472476fc529dd"
+  },
+  {
+    "path": "Blue.txt",
+    "sha256": "53e84fbd683ea73ba6fb19a4b452ff3fdfd0e0e63f284f149e3cdd3cbded334d"
+  },
+  {
+    "path": "Coffee.pdf",
+    "sha256": "d2c24a26dee0045c5d0985de1d2f5e9551a28766197324d26c7e08cdc50be7cd"
+  },
+  {
+    "path": "Flowers.txt",
+    "sha256": "6f32a0842919bad6bd46a802fb6add24d3537f8ac71d3876a061190a0cb96cec"
+  },
+  {
+    "path": "Policy.html",
+    "sha256": "9452e733c96e6bb7c5ed08198d5d0553d9ff36701588f875a2383d3bf966ef12"
+  },
+  {
+    "path": "Readme.md",
+    "sha256": "4d27578d73b7b0794c752e7e4443adc4163dc565bbdd7192ff20e8a89fe3baca"
+  },
+  {
+    "path": "Red.pdf",
+    "sha256": "ed3b64fc48b0cc83e12aaf71620678ce339b96560b3a8f195d24343de4492e23"
+  },
+  {
+    "path": "Results.csv",
+    "sha256": "4e56bb36231071adcc2e22d2d08034cc37e55a68cc69374317cb90b13012e9a4"
+  },
+  {
+    "path": "Tickets.png",
+    "sha256": "0421a1f01ae94963b108c74fb1b4e29a1523d8af5b16da0346af30ee4a511dc0"
+  },
+  {
+    "path": "Voicemail.txt",
+    "sha256": "e63671ff88c07e5b20d5a16448284ffd524090575c34a984261a48f15482c205"
+  },
+  {
+    "path": "Weather.txt",
+    "sha256": "686ff15f5168dcf67625f35180a5b1282a7f971ae3266ee4ade79e5ca9cb6de4"
+  }
+]

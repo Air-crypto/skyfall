@@ -1,0 +1,42 @@
+[
+  {
+    "path": "Birch.txt",
+    "sha256": "d45d1bb4f5377b5288ae8d1f9d3466ff9a980b992b60db15a3c35aa1ef2d721f"
+  },
+  {
+    "path": "Bookings.csv",
+    "sha256": "a0d96447787cdac9334e0ae45aaac0cde51684ebf48163297e2fd185b3e59d98"
+  },
+  {
+    "path": "Brass.pdf",
+    "sha256": "767604a87097545e6ffe06a762507d0929958148b2c0dc8f20e99df13ed970ec"
+  },
+  {
+    "path": "Brick.txt",
+    "sha256": "6fd1be84848f61fab7f92dd67724638af8a3b5f8444594e531fe6eb29cc84176"
+  },
+  {
+    "path": "Feedback.md",
+    "sha256": "d7954135a8a478c4e54024d177d3f23738193e22c1f305695983d51ac271e4a5"
+  },
+  {
+    "path": "Food.pdf",
+    "sha256": "4d1b403147c9fcea3c357d33981283209687798071dd1a650b31cd768d61d963"
+  },
+  {
+    "path": "Locker.png",
+    "sha256": "b1414590c7f0393d86077df0af95e2c1f206333a343b2187268582d62101e707"
+  },
+  {
+    "path": "Shift.txt",
+    "sha256": "b6932875d03ebb159ee49286f3b1a272d5325077b88cd10acea21843124667ec"
+  },
+  {
+    "path": "Stalls.csv",
+    "sha256": "a23dbeb668edefc8adf6f34cddbade067b4e5d6dd9235ab28b65c6527f3b508a"
+  },
+  {
+    "path": "Visit.html",
+    "sha256": "d04332a5ce92558a95bc670ae506d24535428c29e18f06ee8f94c07b62ca6895"
+  }
+]

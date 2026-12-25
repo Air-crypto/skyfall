@@ -1,0 +1,4 @@
+Warehouse verification
+North shift: 1,250 orders processed, 1,200 shipped.
+South shift: 1,500 orders processed, 1,455 shipped.
+East shift: 600 orders processed, 594 shipped.

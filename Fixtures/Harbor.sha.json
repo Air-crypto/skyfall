@@ -1,0 +1,38 @@
+[
+  {
+    "path": "Bluebird.pdf",
+    "sha256": "ea9b630e3916ba0bb25e80ebe96fbf1ed4a2105dd8ca4d63ec81896654fbbec3"
+  },
+  {
+    "path": "Canopy.txt",
+    "sha256": "1f070a5f6e2970aab3c6cd369f12aec6cd7aa63d63cc147b396df15978592abe"
+  },
+  {
+    "path": "Handover.txt",
+    "sha256": "cca01b78cd65cb2ea424647685e88ac88bf5fb0e1b78a250b6e4e66cd03b34aa"
+  },
+  {
+    "path": "Notice.html",
+    "sha256": "231709f96d714b401d55cc4a0b119a33a83523fb689dcc65b03f6843f316d88a"
+  },
+  {
+    "path": "Notice.txt",
+    "sha256": "de065ae2f2d056d681c3981382ae1d671c76358f504feaf330c7dccca2a68120"
+  },
+  {
+    "path": "Parking.png",
+    "sha256": "6bb44247b8852b60dc20479fdf647297791327f0dcf4c509ca3cd7d4b10d30ed"
+  },
+  {
+    "path": "Rota.csv",
+    "sha256": "d0af91921a422c9e50650a71d38c99d09f2db9cf29791cec4a5e0e0e4d5dcff8"
+  },
+  {
+    "path": "Supplies.tsv",
+    "sha256": "2435925c5c3b54cad8047ea656ca9f009f8caf703369307c52413473e5b9aaed"
+  },
+  {
+    "path": "Timeline.md",
+    "sha256": "73b9618a58fc2ea9937352ee9317ff4b8eb47db7351d427730bda17123b30b7e"
+  }
+]

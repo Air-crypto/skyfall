@@ -1,0 +1,173 @@
+[
+  [
+    "payments",
+    "Finder",
+    "",
+    [
+      [
+        "Add up the unpaid balance from Coffee.pdf and Flowers.txt.",
+        "112.80 + 44 = 156.80 for both balances, not the grand totals."
+      ],
+      [
+        "Open Calculator and divide the result by four.",
+        "39.20 in Calculator."
+      ],
+      [
+        "Could you please save this to a new TextEdit note?",
+        "39.2 saved in a new TextEdit document."
+      ]
+    ]
+  ],
+  [
+    "closing",
+    "Finder",
+    "",
+    [
+      [
+        "Open Readme.md in TextEdit and ask where to leave the cash box.",
+        "TextEdit and the office safe, not the stage."
+      ],
+      [
+        "Could you please copy those four numbered steps and paste them into a new TextEdit document?",
+        "All four steps in order, no old advice."
+      ],
+      [
+        "Go back to the source and highlight Elena.",
+        "Readme.md, Elena selected."
+      ]
+    ]
+  ],
+  [
+    "drivers",
+    "Finder",
+    "",
+    [
+      [
+        "Could you please calculate the mileage reimbursements by school from Allowance.csv by multiplying the miles by the rate and only counting the approved rows?",
+        "Oak 17, Shore 21.90, Creek 9."
+      ],
+      [
+        "Sort the school totals highest to lowest.",
+        "Shore, Oak, Creek with totals."
+      ],
+      [
+        "Open those results in Numbers.",
+        "Ordered totals in Numbers."
+      ]
+    ]
+  ],
+  [
+    "rainplan",
+    "Finder",
+    "",
+    [
+      [
+        "Read Weather.txt in TextEdit and tell me where and when the Saturday event is in the rain.",
+        "TextEdit front, west lobby 4:30 PM."
+      ],
+      [
+        "What should I bring if I'm an author?",
+        "A copy of the book and a black marker. No chair required."
+      ],
+      [
+        "Could you please create a new TextEdit note for me with the two answers?",
+        "New note, 4:30 PM west lobby, book and marker."
+      ]
+    ]
+  ],
+  [
+    "tickets",
+    "Finder",
+    "",
+    [
+      [
+        "Open Tickets.png in Preview and tell me the total including fees.",
+        "$200 and Preview front."
+      ],
+      [
+        "Could you please calculate the price after a 15 percent discount in the Calculator app?",
+        "170 shown in Calculator."
+      ],
+      [
+        "Go back to the receipt in Preview.",
+        "Preview with Tickets.png."
+      ]
+    ]
+  ],
+  [
+    "targets",
+    "Finder",
+    "",
+    [
+      [
+        "Could you please use Results.csv to find the neighborhoods that missed their target on Friday and show me the difference for each one?",
+        "Central short 69, Old Town short 11 only."
+      ],
+      [
+        "What about Saturday instead?",
+        "West short 26 and Old Town short 22 only."
+      ],
+      [
+        "Put the Saturday shortfalls in Numbers.",
+        "Saturday, correct neighborhood labels and deficits, two records."
+      ]
+    ]
+  ],
+  [
+    "pickupplan",
+    "Finder",
+    "",
+    [
+      [
+        "Open Voicemail.txt and turn the pickup plan without calling ahead into a three-bullet checklist in a new TextEdit document.",
+        "Three useful bullets on time Wednesday noon–3 PM, Walnut Avenue front desk, name of the reading group. No reliance on extension."
+      ],
+      [
+        "Add a title called Signed books.",
+        "Only title added in a new copy."
+      ],
+      [
+        "Could you please return to the original transcript?",
+        "Voicemail.txt front."
+      ]
+    ]
+  ],
+  [
+    "delivery",
+    "Finder",
+    "",
+    [
+      [
+        "In Blue.txt and Red.pdf, who can deliver by May 25 and how much extra does that cost?",
+        "Red by May 24, costs $42 more than Blue."
+      ],
+      [
+        "Could you please open the earlier one?",
+        "Red.pdf in Preview."
+      ],
+      [
+        "What's the tracking ID for the package?",
+        "OPZ-738."
+      ]
+    ]
+  ],
+  [
+    "readers",
+    "Skyfall Web Exercise",
+    "Policy.html",
+    [
+      [
+        "Could you please check if a brand new reader can come twice without joining on this page?",
+        "Yes, two meetings free of registration."
+      ],
+      [
+        "After that, how do I sign up and what does it cost?",
+        "Orange form from librarian, return to second floor desk before next meeting, $18 yearly."
+      ],
+      [
+        "Write a TextEdit note with the registration instructions and cost.",
+        "New note with form, correct desk, before next meeting, $18. No author-only directions."
+      ]
+    ]
+  ]
+]

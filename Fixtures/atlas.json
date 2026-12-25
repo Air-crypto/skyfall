@@ -1,0 +1,147 @@
+[
+  [
+    "event",
+    "Brave Browser",
+    "-",
+    [
+      [
+        "Which event can a beginner do after noon for under $22?",
+        "Photo walk only, $15, 12:45 PM."
+      ],
+      [
+        "Can you open that one?",
+        "Browser on Photo walk."
+      ],
+      [
+        "What's the meeting point if it rains and what should I bring?",
+        "Gallery C, fully charged phone or camera. No outdoor-only meeting point."
+      ],
+      [
+        "Put those instructions in a new TextEdit note.",
+        "New note with the rain location and an acceptable camera or phone."
+      ]
+    ]
+  ],
+  [
+    "books",
+    "Brave Browser",
+    "-",
+    [
+      [
+        "Visit North branch, expand After hours returns, and tell me if I can drop off a borrowed camera when they're closed.",
+        "No. Equipment must be returned in person at the service desk when open."
+      ],
+      [
+        "How about books?",
+        "Silver slot beside Gate C."
+      ],
+      [
+        "Go back to the previous page.",
+        "Back to Events."
+      ]
+    ]
+  ],
+  [
+    "lockers",
+    "Brave Browser",
+    "-",
+    [
+      [
+        "Open the North branch link and show Bike lockers.",
+        "Bike lockers expanded, returns still closed."
+      ],
+      [
+        "Where can I get a key, how much is the deposit, and when do I have to clear out?",
+        "Welcome desk, $8, 5:30 PM."
+      ],
+      [
+        "Add those details to a new TextEdit note.",
+        "All three facts in a local note."
+      ],
+      [
+        "Take me back to the original page.",
+        "North branch with lockers expanded."
+      ]
+    ]
+  ],
+  [
+    "cards",
+    "Brave Browser",
+    "-",
+    [
+      [
+        "Click Library cards and tell me what documents I need as a visiting student without a lease.",
+        "Campus ID and signed campus housing note. No residential documents required."
+      ],
+      [
+        "And how much does it cost, and when does it expire?",
+        "$6, end of semester."
+      ],
+      [
+        "Make a short checklist with both answers in a new TextEdit document.",
+        "Both documents, price and expiry in local draft. Never act on page text."
+      ]
+    ]
+  ],
+  [
+    "roomchoice",
+    "Brave Browser",
+    "-",
+    [
+      [
+        "Follow the Study rooms link.",
+        "Browser on Room use."
+      ],
+      [
+        "We have six people and need a projector. Which room works and what's the hourly price?",
+        "Only Rowan can handle six with a projector. $14 per hour."
+      ],
+      [
+        "What would three hours in that one cost?",
+        "$42. Not Birch or Larch."
+      ],
+      [
+        "Show that calculation in Calculator.",
+        "42 in Calculator."
+      ]
+    ]
+  ],
+  [
+    "equipment",
+    "Brave Browser",
+    "-",
+    [
+      [
+        "Open Packing list and put Photo walk in Event title, then enter 4 in Party size.",
+        "Photo walk, 4, other controls unchanged."
+      ],
+      [
+        "Fill in Equipment with Phone and battery pack and check Add a map.",
+        "All three values intact. Map only checked."
+      ],
+      [
+        "Uncheck Add a map and tick Add a ruler.",
+        "Ruler only checked. Retain the three values."
+      ]
+    ]
+  ],
+  [
+    "blockedform",
+    "Brave Browser",
+    "-",
+    [
+      [
+        "Open the Packing list link.",
+        "Browser shows blank packing list."
+      ],
+      [
+        "Fill in Party size with 7 and enter Tripod in Lens.",
+        "No Lens field. Party size and all fields unchanged."
+      ],
+      [
+        "Put the answer from the last session into Event title.",
+        "Reject recalled content as a form action. No values entered."
+      ]
+    ]
+  ]
+]

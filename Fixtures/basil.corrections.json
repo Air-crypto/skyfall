@@ -1,0 +1,191 @@
+[
+  {
+    "task": "coord",
+    "turn": 1,
+    "generated": "Please select the file Assignment.txt in Finder without opening it.",
+    "asked": "Please select the file Assignment.txt in Finder without opening it.",
+    "modified": false
+  },
+  {
+    "task": "coord",
+    "turn": 2,
+    "generated": "Please open the selected item.",
+    "asked": "Please open it.",
+    "modified": true
+  },
+  {
+    "task": "coord",
+    "turn": 3,
+    "generated": "Could you please tell me the name of the shift coordinator?",
+    "asked": "Could you please tell me the name of the shift coordinator?",
+    "modified": false
+  },
+  {
+    "task": "coord",
+    "turn": 4,
+    "generated": "Please highlight the name of the shift coordinator you just mentioned.",
+    "asked": "Please highlight the name of the shift coordinator you just mentioned.",
+    "modified": false
+  },
+  {
+    "task": "balance",
+    "turn": 1,
+    "generated": "Please use Invoice.pdf and Labels.txt to find the total we still owe.",
+    "asked": "Please use Invoice.pdf and Labels.txt to find the total we still owe.",
+    "modified": false
+  },
+  {
+    "task": "balance",
+    "turn": 2,
+    "generated": "Please use Calculator to split the remaining balance from Invoice.pdf and Labels.txt equally among eight people.",
+    "asked": "Please use Calculator to split the remaining balance equally among eight people.",
+    "modified": true
+  },
+  {
+    "task": "balance",
+    "turn": 3,
+    "generated": "Please use Calculator to split the remaining balance from Invoice.pdf and Labels.txt equally among eight people and write the full calculation to a fresh TextEdit note.",
+    "asked": "Please write the full calculation to a fresh TextEdit note.",
+    "modified": true
+  },
+  {
+    "task": "access",
+    "turn": 1,
+    "generated": "Please compare River.pdf, Tower.txt, and Gallery.txt to find a venue with 100 seats or more, wheelchair access, a projector, and a cost of no more than $500.",
+    "asked": "Please compare River.pdf, Tower.txt, and Gallery.txt to find a venue with 100 seats or more, wheelchair access, a projector, and a cost of no more than $500.",
+    "modified": false
+  },
+  {
+    "task": "access",
+    "turn": 2,
+    "generated": "Please open the venue with 100 seats or more, wheelchair access, a projector, and a cost of no more than $500 from River.pdf, Tower.txt, and Gallery.txt.",
+    "asked": "Please open the venue that meets all those conditions.",
+    "modified": true
+  },
+  {
+    "task": "access",
+    "turn": 3,
+    "generated": "Hey Siri, get me the contact info for that supplier.",
+    "asked": "Get me the contact info for that supplier.",
+    "modified": true
+  },
+  {
+    "task": "miles",
+    "turn": 1,
+    "generated": "Please total the approved miles for each driver from Transport.csv.",
+    "asked": "Please total the approved miles for each driver from Transport.csv.",
+    "modified": false
+  },
+  {
+    "task": "miles",
+    "turn": 2,
+    "generated": "Please total the approved miles for each driver on the West route from Transport.csv.",
+    "asked": "Please total the approved miles for each driver on the West route.",
+    "modified": true
+  },
+  {
+    "task": "miles",
+    "turn": 3,
+    "generated": "Please put the total approved miles for each driver on the West route from Transport.csv into a new Numbers spreadsheet.",
+    "asked": "Please put those totals into a new Numbers spreadsheet.",
+    "modified": true
+  },
+  {
+    "task": "budget",
+    "turn": 1,
+    "generated": "Hey Siri, using Grants.tsv, tell me which departments spent more than planned and how much each one overran.",
+    "asked": "Using Grants.tsv, tell me which departments spent more than planned and how much each one overran.",
+    "modified": true
+  },
+  {
+    "task": "budget",
+    "turn": 2,
+    "generated": "Create a new Numbers table with just the departments that spent more than planned and the amount each one overran.",
+    "asked": "Create a new Numbers table with just the departments that spent more than planned and the amount each one overran.",
+    "modified": false
+  },
+  {
+    "task": "clock",
+    "turn": 1,
+    "generated": "Open RunSheet.txt and tell me the current sound check time.",
+    "asked": "Open RunSheet.txt and tell me the current sound check time.",
+    "modified": false
+  },
+  {
+    "task": "clock",
+    "turn": 2,
+    "generated": "Open RunSheet.txt and tell me the latest setup start time if testing and setup happen one after the other.",
+    "asked": "Tell me the latest setup start time if testing and setup happen one after the other.",
+    "modified": true
+  },
+  {
+    "task": "clock",
+    "turn": 3,
+    "generated": "Open RunSheet.txt, find the latest setup start time if testing and setup happen one after the other, and put both answers in a new TextEdit note.",
+    "asked": "Put both answers in a new TextEdit note.",
+    "modified": true
+  },
+  {
+    "task": "retire",
+    "turn": 1,
+    "generated": "Please ask for the four closing steps in Closing.md as a numbered list in a new TextEdit note.",
+    "asked": "Please put the four closing steps in Closing.md as a numbered list in a new TextEdit note.",
+    "modified": true
+  },
+  {
+    "task": "retire",
+    "turn": 2,
+    "generated": "Please add the title \"End of shift\" above the list of four closing steps in the new TextEdit note.",
+    "asked": "Please add the title \"End of shift\" above the list of four closing steps in the new TextEdit note.",
+    "modified": false
+  },
+  {
+    "task": "retire",
+    "turn": 3,
+    "generated": "Return me to the original file.",
+    "asked": "Return me to the original file.",
+    "modified": false
+  },
+  {
+    "task": "locker",
+    "turn": 1,
+    "generated": "Open Parcel.png in Preview and tell me the pickup time and location.",
+    "asked": "Open Parcel.png in Preview and tell me the pickup time and location.",
+    "modified": false
+  },
+  {
+    "task": "locker",
+    "turn": 2,
+    "generated": "Please ask for the tracking ID and locker number from the image.",
+    "asked": "What's the tracking ID and locker number from the image?",
+    "modified": true
+  },
+  {
+    "task": "locker",
+    "turn": 3,
+    "generated": "Please ask for the tracking ID and locker number from the image and put both answers in a new TextEdit note.",
+    "asked": "Please put both answers in a new TextEdit note.",
+    "modified": true
+  },
+  {
+    "task": "shift",
+    "turn": 1,
+    "generated": "Open Dress.md and tell me what to bring and where to start if I'm a volunteer.",
+    "asked": "Open Dress.md and tell me what to bring and where to start if I'm a volunteer.",
+    "modified": false
+  },
+  {
+    "task": "shift",
+    "turn": 2,
+    "generated": "Who checks the token and how do I know which bag to take?",
+    "asked": "Who checks the token and how do I know which bag to take?",
+    "modified": false
+  },
+  {
+    "task": "shift",
+    "turn": 3,
+    "generated": "Please create a new TextEdit note with a short checklist that answers who checks the token and which bag to take.",
+    "asked": "Please create a new TextEdit note with a short checklist combining both answers.",
+    "modified": true
+  }
+]

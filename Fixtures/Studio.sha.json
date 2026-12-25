@@ -1,0 +1,30 @@
+[
+  {
+    "path": "Attendance.csv",
+    "sha256": "2a275b62f576f89f818ce53933c4ec5dad85b00b87f5009e55d6b8a4e7079aa2"
+  },
+  {
+    "path": "Cedar.pdf",
+    "sha256": "bf878b7d2e04d86a2a21ad919b51643fa028763338c53c5ac88d5797384973f6"
+  },
+  {
+    "path": "Counter.png",
+    "sha256": "b101c24a8f1e89132c2980c8f080e2daf4900a1c622b4f9b86dc9eacbab47b55"
+  },
+  {
+    "path": "Juniper.txt",
+    "sha256": "383b0c8feb9fad6830bce562bb1ad1641188d6cff0607a35f2a40d4bb988dcd0"
+  },
+  {
+    "path": "Notice.html",
+    "sha256": "728d610bcb5b22f39269ab536ae8527d54934e7ac2f7b8970a40b54e3195a51c"
+  },
+  {
+    "path": "Second.csv",
+    "sha256": "a6aa42e964f392630ec06a1a2086ca70b67718f6dd309a4331e931af183eedb2"
+  },
+  {
+    "path": "Update.txt",
+    "sha256": "211a19c5ebb6335c9cae8b4bea42cd9c7137f5562b71031265b42f83377858db"
+  }
+]

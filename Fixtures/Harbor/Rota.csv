@@ -1,0 +1,10 @@
+Agent,Zone,Status,Packages,Cost,Week
+Sana,Rural,Delivered,5,26.75,1
+Dina,Urban,Delivered,18,4.20,1
+Bob,Rural,Returned,35,42.20,2
+Nico,Coast,Pending,8,10.10,2
+Alex,Urban,Delivered,15,5.80,2
+Shen,Rural,Delivered,11,34.25,1
+Reya,Coast,Delivered,17,24.50,2
+Jo,Rural,Delivered,20,14.30,2
+Luz,Coast,Delivered,13,17.25,1

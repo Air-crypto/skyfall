@@ -1,0 +1,30 @@
+[
+  {
+    "path": "Cabinets.csv",
+    "sha256": "f3be4d5aac20ea1d2bdfe2dbb11c88077180fae7635f0a2224d84ec3fd03a5ee"
+  },
+  {
+    "path": "Dispatch.md",
+    "sha256": "8c76de29364f9a6f1675b9fe7d363a0dfc5a274e5934c70dedc278f2f78f9632"
+  },
+  {
+    "path": "Expenses.csv",
+    "sha256": "89a5faf6cc5bf3453dd8ad532828cb85b5c9f6a4b0e968e1d2a31ea6e403870c"
+  },
+  {
+    "path": "Ferry.txt",
+    "sha256": "3fd2d65c4762472ed806c0c3d56092d66f928e1dc7ea0c8249120f5e636b94e8"
+  },
+  {
+    "path": "Rigging.pdf",
+    "sha256": "af0ffdd74438514b17bfdcf1178ffbabb7c0b5ae001adcdff56c2a8c3219cc31"
+  },
+  {
+    "path": "Rotation.tsv",
+    "sha256": "1b425ecda3992efa0a6e14e6e7c6d457e2b042a149dae7a9f088bddf31ecefd8"
+  },
+  {
+    "path": "Timings.png",
+    "sha256": "bc4ca2927c002e52359a43b101f82195dac06909b0abcc7103beb02dc2bb93da"
+  }
+]

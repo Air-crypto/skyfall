@@ -1,0 +1,7 @@
+Item,Zone,State,On Hand,Minimum
+Cable,Kiosk,Open,7,9
+Lanyard,Lobby,Closed,100,60
+Battery,Crew,Open,3,8
+Flyer,Lobby,Open,30,18
+Sensor,Kiosk,Open,12,7
+Poster,Kiosk,Closed,2,5

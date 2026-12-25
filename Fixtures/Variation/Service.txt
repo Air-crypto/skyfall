@@ -1,0 +1,6 @@
+Client invoice
+Rental: $812.50
+Tax: $32.50
+Payments received: $158.00
+Balance due: $687.00
+Account code: SFQ-802

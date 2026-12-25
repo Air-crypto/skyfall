@@ -1,0 +1,63 @@
+# Build outputs, tool caches and local IDE state
+.build/
+DerivedData/
+.swiftpm/
+*.xcuserstate
+xcuserdata/
+.vscode/
+.idea/
+.DS_Store
+.AppleDouble
+._*
+__pycache__/
+*.py[cod]
+.venv/
+.ruff_cache/
+*.dSYM/
+*.app/
+*.dmg
+*.o
+*.a
+*.dylib
+*.so
+*.bundle/
+*.pkg
+
+# Downloaded data, speech and private application state
+*.litertlm
+*.gguf
+*.onnx
+*.mlmodelc/
+*.wav
+*.m4a
+*.mp3
+*.mov
+*.mp4
+*.sealed
+owner.json
+*.jsonl
+*.log
+*.sqlite*
+*.db
+*.plist
+*.trace
+models/
+clips/
+Local Drafts/
+
+# Signing and local configuration
+.env
+.env.*
+*.key
+*.pem
+*.p12
+*.cer
+*.der
+*.mobileprovision
+*.keychain*
+*.sha1
+*.local
+
+# Disposable planner fixtures
+/Fixtures/Synthetic-*/
+/test-space/

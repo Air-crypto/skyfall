@@ -1,0 +1,22 @@
+[
+  {
+    "path": "Crew.csv",
+    "sha256": "b9c057d68b663ab824073e1fe03a5c061c052d190be6819a4418b82ca26391a8"
+  },
+  {
+    "path": "Orders.csv",
+    "sha256": "f5a047335075da0e8096efc8478e622c40471ee74ced38bfc5fcae2486d4dd1a"
+  },
+  {
+    "path": "Printing.pdf",
+    "sha256": "66b3087f56e6da85a8fd8bff3b335ce79e2d70fda90dc6d2c1f3e4f96b99a4a1"
+  },
+  {
+    "path": "Times.csv",
+    "sha256": "258dde481ebb976156480d6f60bb80219ee4593289877b22ad87895a58da440a"
+  },
+  {
+    "path": "Welcome.md",
+    "sha256": "86d0b7dbf466f2aabf324523b4614f66cbeec50e55126f62bdd851c293e81a9a"
+  }
+]

@@ -1,0 +1,166 @@
+import AppKit
+import ApplicationServices
+import CoreImage
+import Foundation
+import SkyfallCore
+
+// ---------------------------------------------------------------------------
+// TargetReader — the target chip's content: frontmost app, focused window
+// title, and a small window thumbnail via ScreenCaptureKit.
+//
+// The read is the cheap half only — the app, its pid, icon and window title —
+// so the chip goes out with the request and the decision never waits for a
+// capture. The thumbnail is a separate call (`thumbnail(pid:)`), started
+// alongside the decision and sent as an updated `.target` when it lands.
+//
+// The thumbnail is skipped (chip kept) when Screen Recording permission is
+// missing: `SCShareableContent.current` then reports no windows for the app,
+// and the capture never produces a frame.
+// ---------------------------------------------------------------------------
+
+public enum TargetReader {
+    public static func preflightSummary() -> String {
+        let front = NSWorkspace.shared.frontmostApplication
+        let app = front?.bundleIdentifier ?? ""
+        let name =
+            [
+                "com.apple.finder": "Finder", "com.apple.TextEdit": "TextEdit",
+                "com.apple.calculator": "Calculator", "com.apple.loginwindow": "loginwindow",
+                "com.apple.Preview": "Preview", "com.apple.iWork.Numbers": "Numbers",
+                "local.skyfall.exercise.web": "WebKit", "com.brave.Browser": "Brave",
+            ][app] ?? "other"
+        let s = PersonalSurface(TargetInfo(appName: name, pid: front?.processIdentifier ?? 0))
+        return
+            "locked=\(PersonalSessionGuard.locked) front=\(name) window=\(s.window != nil) document=\(s.document != nil) dialog=\(s.dialog) prompt=\(SystemPrompts.isShowing())"
+    }
+    public static func matchesDocument(_ target: TargetInfo, document: URL) -> Bool {
+        let surface = PersonalSurface(target)
+        return !PersonalSessionGuard.locked && !surface.dialog && surface.shows(document)
+            && NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid
+    }
+    /// Read the frontmost application's icon, name and focused window title.
+    /// No thumbnail: the decision path sends the chip immediately and the
+    /// thumbnail arrives later as an updated `.target` (or never).
+    /// `excludePid` skips Skyfall's own panels when they somehow end up
+    /// frontmost.
+    public static func read(excludePid: Int32? = nil) async -> TargetInfo {
+        var app: NSRunningApplication? = NSWorkspace.shared.frontmostApplication
+        if let excludePid, app?.processIdentifier == excludePid {
+            // Skyfall can be frontmost only transiently: the request field's
+            // focus hand-off re-activates the previous app asynchronously
+            // after the field closes. Wait for the frontmost app to settle
+            // before falling back — pinning the request to an arbitrary
+            // running app would fail live verification with "the front app
+            // changed" as soon as the real app is frontmost again.
+            app = await settledFrontmost(excluding: excludePid)
+            if app?.processIdentifier == excludePid {
+                app = fallbackApp(excluding: excludePid)
+            }
+        }
+        guard let app else {
+            return TargetInfo(appName: "unknown", pid: 0)
+        }
+        let pid = Int32(app.processIdentifier)
+        return TargetInfo(
+            appName: app.localizedName ?? "unknown",
+            pid: pid,
+            icon: app.icon,
+            // Raced against a short deadline: an unresponsive app's AX server
+            // must not stall the request pipeline — the chip simply loses the
+            // optional title.
+            location: await race(seconds: 0.5) { windowTitle(pid: pid) }
+        )
+    }
+
+    /// `work` against a deadline; whichever finishes first wins, the other is
+    /// left to finish on its own.
+    private static func race<T: Sendable>(
+        seconds: Double, _ work: @escaping @Sendable () async -> T?
+    ) async -> T? {
+        await withCheckedContinuation { (continuation: CheckedContinuation<T?, Never>) in
+            let once = ResumeOnce<T>()
+            Task.detached { once.resume(continuation, await work()) }
+            Task.detached {
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                once.resume(continuation, nil)
+            }
+        }
+    }
+
+    /// Poll the frontmost application briefly while Skyfall's own pid is
+    /// frontmost, returning as soon as another app takes over (the request
+    /// field's focus hand-off) or the wait elapses.
+    private static func settledFrontmost(excluding pid: Int32) async -> NSRunningApplication? {
+        for _ in 0..<10 {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            let current = NSWorkspace.shared.frontmostApplication
+            if current?.processIdentifier != pid { return current }
+        }
+        return NSWorkspace.shared.frontmostApplication
+    }
+
+    /// A regular, non-terminal app other than the excluded one, for when the
+    /// frontmost application turns out to be Skyfall itself.
+    static func fallbackApp(excluding pid: Int32) -> NSRunningApplication? {
+        for app in NSWorkspace.shared.runningApplications {
+            guard app.processIdentifier != pid, app.activationPolicy == .regular else { continue }
+            guard app.localizedName != nil else { continue }
+            return app
+        }
+        return nil
+    }
+
+    // MARK: Window title
+
+    /// The focused (or first) window's title, e.g. "Desktop".
+    static func windowTitle(pid: Int32) -> String? {
+        guard AXIsProcessTrusted() else { return nil }
+        let appRef = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(appRef, AXActions.messagingTimeout)
+        func title(of window: AXUIElement) -> String? {
+            AXUIElementSetMessagingTimeout(window, AXActions.messagingTimeout)
+            var value: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(window, "AXTitle" as CFString, &value) == .success,
+                CFGetTypeID(value as CFTypeRef?) == CFStringGetTypeID()
+            else { return nil }
+            let title = (value as! CFString) as String
+            return title.trimmingCharacters(in: .whitespaces).isEmpty ? nil : title
+        }
+        var value: CFTypeRef?
+        if AXUIElementCopyAttributeValue(appRef, "AXFocusedWindow" as CFString, &value) == .success,
+            CFGetTypeID(value as CFTypeRef?) == AXUIElementGetTypeID()
+        {
+            let window = value as! AXUIElement
+            if let title = title(of: window) { return title }
+        }
+        if AXUIElementCopyAttributeValue(appRef, "AXWindows" as CFString, &value) == .success,
+            let windows = value as? [AXUIElement]
+        {
+            for window in windows where title(of: window) != nil {
+                return title(of: window)
+            }
+        }
+        return nil
+    }
+
+    // MARK: Thumbnail
+
+    static func thumbnail(pid: Int32, maxWidth: CGFloat = 320) async -> NSImage? {
+        guard let data = await SkyfallCore.windowPicture(pid: pid, maxWidth: Double(maxWidth)) else { return nil }
+        return NSImage(data: data)
+    }
+}
+
+/// Resumes a checked continuation at most once (frame vs timeout race).
+private final class ResumeOnce<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var taken = false
+
+    func resume(_ continuation: CheckedContinuation<T?, Never>, _ value: T?) {
+        lock.lock()
+        let first = !taken
+        taken = true
+        lock.unlock()
+        if first { continuation.resume(returning: value) }
+    }
+}

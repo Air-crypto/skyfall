@@ -1,0 +1,4 @@
+Sensor checklist
+1. Verify battery voltage.
+2. Check the green LED.
+3. Collect 120 samples.

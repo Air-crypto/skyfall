@@ -1,0 +1,26 @@
+[
+  {
+    "path": "Pantry.csv",
+    "sha256": "e9475ea55481fa679371b80047be91c369b94336951e0129867ecfc0acde2288"
+  },
+  {
+    "path": "Purchase.csv",
+    "sha256": "0687e4d413104e26956ff4781d0da6272b24f3a90db1256d8726590b1f761407"
+  },
+  {
+    "path": "Rota.csv",
+    "sha256": "17a80839d4fed049bdbc1c85a89513d13e74c6c5ee23be15e6278a55ec02a5d0"
+  },
+  {
+    "path": "Service.txt",
+    "sha256": "e15256ded9c9477ddd9fa3b2e971fa0b0769f159f595b7bfe0f6ed568e42ea4e"
+  },
+  {
+    "path": "Stewards.csv",
+    "sha256": "b07ddb05616c9e358cfd095c4b663ddb0ba433df2652ffd9137c1b9e88b3931b"
+  },
+  {
+    "path": "Talks.md",
+    "sha256": "742541b0a29db17ce5711087fc609a4b1369e987b055e0395a876246567e4311"
+  }
+]

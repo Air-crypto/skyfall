@@ -1,0 +1,44 @@
+[
+  [
+    "weekend",
+    "Brave Browser",
+    "-",
+    [
+      [
+        "Which Saturday beginner activity is cheapest?",
+        "Stretch lab, $12."
+      ],
+      [
+        "Open that one.",
+        "Stretch information page."
+      ],
+      [
+        "Is equipment included, and where do I ask for a locker?",
+        "Equipment included. Ask at reception."
+      ],
+      [
+        "Make a new TextEdit note with that information.",
+        "One local document with both answers."
+      ]
+    ]
+  ],
+  [
+    "party",
+    "Brave Browser",
+    "-",
+    [
+      [
+        "Go to Plan a visit, enter Stretch lab in Activity name and put 7 in Number of visitors.",
+        "Visit page. Activity Stretch lab for 7 visitors. Centre name still Grove."
+      ],
+      [
+        "Check Include equipment and enter Bring foam rollers in Packing reminder.",
+        "Filled reminder exactly. Equipment checked. All other fields unchanged."
+      ],
+      [
+        "Uncheck Include equipment.",
+        "Only the equipment checkbox changes back. No submission."
+      ]
+    ]
+  ]
+]

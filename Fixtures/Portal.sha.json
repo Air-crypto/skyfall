@@ -1,0 +1,34 @@
+[
+  {
+    "path": "Books.html",
+    "sha256": "e0a3a031c142e9273413b054ecef913a8682c5bb8a432f305b47aa874a2bf88b"
+  },
+  {
+    "path": "Clay.html",
+    "sha256": "edfe72d1caf58ce59501fdd57d9f0b9d4c4678bc20370512c6ca226713eaccf4"
+  },
+  {
+    "path": "Index.html",
+    "sha256": "ebbc7cfc9ecb3d58ceeb9804093d4880058a137ade8d4634f21edff24f47d4e5"
+  },
+  {
+    "path": "Plan.html",
+    "sha256": "aee406b16541340ff19d54175e4477b8c2988dd605b695eb03fdec158905bca7"
+  },
+  {
+    "path": "Print.html",
+    "sha256": "77f7710429ce4f7df2692b9140bba2bd8ba515c33ba7276acaa0cf9694dcd2bf"
+  },
+  {
+    "path": "Rules.html",
+    "sha256": "68485735f730de30f2f4c70adcf934ce1f593c33dee03e5296c8c75e3b171ac1"
+  },
+  {
+    "path": "Travel.html",
+    "sha256": "6ac715bb3706b5e20c6dc6fd0860b6be66a5b082c366d597dd323a403a0b72d0"
+  },
+  {
+    "path": "Wood.html",
+    "sha256": "203aed0c1cfb9b0e19427185a0c9b377fd7109724d43e299caa4bb37f39830c3"
+  }
+]

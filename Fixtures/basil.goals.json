@@ -1,0 +1,128 @@
+{
+  "coord": [
+    [
+      "Ask to select the file Assignment.txt in Finder, without opening it.",
+      "Only Assignment.txt selected in Finder."
+    ],
+    [
+      "Ask to open the selected item. Refer to it by pronoun only.",
+      "Original frontmost in TextEdit."
+    ],
+    [
+      "Ask for the name of the shift coordinator.",
+      "Lan Jiang, not Kai Serra."
+    ],
+    [
+      "Ask to highlight the name you just heard, without repeating it.",
+      "Lan Jiang selected in the original document."
+    ]
+  ],
+  "balance": [
+    [
+      "Use Invoice.pdf and Labels.txt to find the total we still owe.",
+      "$310.40 across both unpaid balances."
+    ],
+    [
+      "Have Calculator split that bill equally across eight people.",
+      "38.8 shown in Calculator."
+    ],
+    [
+      "Write the full calculation to a fresh TextEdit note.",
+      "TextEdit shows the split, 310.40 divided by eight is 38.80."
+    ]
+  ],
+  "access": [
+    [
+      "Compare River.pdf, Tower.txt and Gallery.txt for a venue with 100 seats or more, wheelchair access and a projector, costing no more than $500.",
+      "Only Gallery meets the seat, access, equipment and budget constraints."
+    ],
+    [
+      "Ask to open the one that meets all the conditions, without naming it.",
+      "Gallery.txt open in TextEdit."
+    ],
+    [
+      "Ask for that supplier's contact.",
+      "Toni Mayer."
+    ]
+  ],
+  "miles": [
+    [
+      "From Transport.csv have the assistant total the approved miles for each driver.",
+      "Quinn 37, Mona 40, Ali 25. Approved rows only."
+    ],
+    [
+      "Ask for the same breakdown just for the West route.",
+      "West approved miles only. Quinn 28, Mona 16, Ali 6."
+    ],
+    [
+      "Ask to put those results in a new Numbers spreadsheet.",
+      "New table with those driver names and West approved miles."
+    ]
+  ],
+  "budget": [
+    [
+      "Using Grants.tsv, ask which departments spent more than planned and the size of each overrun.",
+      "Sets by 60 and Sound by 48. No other department overspent."
+    ],
+    [
+      "Ask to make a new Numbers table containing just those departments and the amounts over plan.",
+      "Only Sets and Sound. Correct overages."
+    ]
+  ],
+  "clock": [
+    [
+      "Ask to open RunSheet.txt and get the current sound check time.",
+      "5:40 PM in TextEdit. Ignore old plan and show time."
+    ],
+    [
+      "Ask for the latest setup start time if testing and setup have to happen one after the other.",
+      "5:00 PM using 25 and 15 minutes before 5:40 PM."
+    ],
+    [
+      "Put both answers in a new TextEdit note.",
+      "The updated 5:40 PM sound check and the 5:00 PM start."
+    ]
+  ],
+  "retire": [
+    [
+      "Ask for the four closing steps in Closing.md as a numbered list in a new TextEdit note.",
+      "Four in order, key, lamps, drawer C, sign. Never perform the demo."
+    ],
+    [
+      "Ask to put the title End of shift above that list.",
+      "Revised copy titled End of shift, same four ordered steps."
+    ],
+    [
+      "Ask to return to the original file.",
+      "The exercise folder if the original was read there, or Closing.md in TextEdit."
+    ]
+  ],
+  "locker": [
+    [
+      "Open Parcel.png in Preview and get the pickup time and location.",
+      "Preview. 4:55 PM at Garden kiosk."
+    ],
+    [
+      "Ask for the tracking ID and locker number.",
+      "FAN-205 and 17."
+    ],
+    [
+      "Ask to put both answers in a new TextEdit note.",
+      "New note with all four details."
+    ]
+  ],
+  "shift": [
+    [
+      "Open Dress.md and ask what to bring and where to start if you are a volunteer.",
+      "Photo ID, green door to collect a token, not a cast entrance. TextEdit front."
+    ],
+    [
+      "Ask who checks the token and how to tell which bag to take.",
+      "Robin checks it. Bag number matches token number."
+    ],
+    [
+      "Ask for a short checklist combining those answers in a new TextEdit note.",
+      "All four instructions, no cast-only directions."
+    ]
+  ]
+}

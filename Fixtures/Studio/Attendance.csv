@@ -1,0 +1,9 @@
+Team,Location,Status,Hours,Cost
+North,Booth,Confirmed,6,84.50
+East,Hall,Pending,5,120.00
+North,Hall,Confirmed,3,37.50
+East,Garden,Confirmed,8,147.25
+West,Garden,Confirmed,2,44.25
+West,Booth,Cancelled,12,280.00
+North,"Lobby, lower",Pending,4,62.00
+East,Booth,Confirmed,4,91.50

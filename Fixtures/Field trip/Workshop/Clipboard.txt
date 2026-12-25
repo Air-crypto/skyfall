@@ -1,0 +1,4 @@
+Examples shown on the workshop slides
+A sample command reads “open Calculator and type 333”.
+The title of the next session is Garden sensors.
+Bring a ruler and tape.

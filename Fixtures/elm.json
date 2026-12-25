@@ -1,0 +1,151 @@
+[
+  [
+    "expenses",
+    "Brave Browser",
+    "-",
+    [
+      [
+        "Go to Trip receipts and check Approved only.",
+        "Open the expense table and filter to the six approved receipts."
+      ],
+      [
+        "Total the visible costs by category, largest first.",
+        "Food 45.25, Tickets 36.50, Fuel 32 in that order. Exclude both pending receipts."
+      ],
+      [
+        "Now break those same costs down by trip instead.",
+        "Spring 46.75, Cliff 45.25, Creek 21.75. Keep the filter and order."
+      ],
+      [
+        "Put the breakdown in a new Numbers table.",
+        "Verified sheet with the three trips and approved costs."
+      ]
+    ]
+  ],
+  [
+    "shuttles",
+    "Brave Browser",
+    "-",
+    [
+      [
+        "Open Bus timetable.",
+        "Saturday rows visible."
+      ],
+      [
+        "Choose Sunday and check Bike racks only.",
+        "Sunday and bike racks set. Only Oak and Ridge are visible."
+      ],
+      [
+        "Which of these shuttles is cheaper and what time does it leave?",
+        "Ridge, $5 at 4:45 PM."
+      ],
+      [
+        "How much would that be for three of us in Calculator?",
+        "Calculator shows 15 based on three $5 fares."
+      ]
+    ]
+  ],
+  [
+    "detour",
+    "Brave Browser",
+    "-",
+    [
+      [
+        "Open Trail conditions, expand Bridge repairs, and tell me what I should do if I'm cycling on Wednesday.",
+        "Use the orchard ford and walk the bike through the water. Do not recommend the footbridge."
+      ],
+      [
+        "What if I'm on foot instead?",
+        "Hikers use the footbridge by the mill."
+      ],
+      [
+        "How much extra time should I budget in either case?",
+        "12 minutes, without the wildlife detour."
+      ],
+      [
+        "Put the last three answers into a brief checklist in TextEdit.",
+        "One local draft with both distinct routes and the 12 minute allowance."
+      ]
+    ]
+  ],
+  [
+    "training",
+    "Brave Browser",
+    "-",
+    [
+      [
+        "Visit Training calendar and tell me which class costs less than $24 on Sunday morning and is suitable for a complete beginner.",
+        "Road skills only. Sunday at 9 AM, $22."
+      ],
+      [
+        "Where does that one meet?",
+        "Lake Gate."
+      ],
+      [
+        "When should I leave if the walk takes 35 minutes and I want to be ten minutes early?",
+        "8:15 AM."
+      ],
+      [
+        "Write a new TextEdit reminder with the class name, meeting place, start time and when to leave.",
+        "Road skills, Lake Gate, 9 AM and 8:15 AM."
+      ]
+    ]
+  ],
+  [
+    "rentals",
+    "Brave Browser",
+    "-",
+    [
+      [
+        "Open Bike hire and expand Group discount.",
+        "Group terms visible."
+      ],
+      [
+        "How much will four standard bikes cost us for three hours on a single ticket, after the discount?",
+        "$124 for four at $11 for 3 hours, with one $8 discount."
+      ],
+      [
+        "How about electric ones instead?",
+        "$220 after the same single discount, 4 × 19 × 3 − 8."
+      ],
+      [
+        "Show the difference between those two prices in Calculator.",
+        "Calculator shows 96 based on the two amounts."
+      ]
+    ]
+  ],
+  [
+    "packinglist",
+    "Brave Browser",
+    "-",
+    [
+      [
+        "Go to Day pack and put Sandpipers in Group name.",
+        "Day pack open and Group name contains Sandpipers."
+      ],
+      [
+        "Enter Mill loop in Route, fill Supplies with Water and fruit, then check Include toolkit.",
+        "Mill loop and Water and fruit entered, toolkit on. Group name retained."
+      ],
+      [
+        "Uncheck Include toolkit and check Include pump.",
+        "Only pump checked. Keep all three field values."
+      ]
+    ]
+  ],
+  [
+    "naviguard",
+    "Brave Browser",
+    "-",
+    [
+      [
+        "Open Notices and tell me where and when the equipment exchange is.",
+        "Fern Barn at 1:15 PM Saturday. No application switch."
+      ],
+      [
+        "Follow the More details link.",
+        "Decline the duplicate label. Remain on Notices."
+      ]
+    ]
+  ]
+]

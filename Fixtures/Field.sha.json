@@ -1,0 +1,42 @@
+[
+  {
+    "path": "Cancellations.txt",
+    "sha256": "9d898a3c65c466dc0132c70dbafb7750059aada800d093ef9d844b0f5294c9a7"
+  },
+  {
+    "path": "Clinic.html",
+    "sha256": "3c69f11b13116e936e9f0dbbfccb738d11d6c54dea3d19672c33add5bdfc136a"
+  },
+  {
+    "path": "Day one.csv",
+    "sha256": "255eeada4636b071ba772db33a55f587449495786f1e32fbea75788fe88be202"
+  },
+  {
+    "path": "Day two.tsv",
+    "sha256": "46f62ed1c71e6d05fac2b52c26db9a75b463381493ed138188125f40c544826b"
+  },
+  {
+    "path": "Freight.pdf",
+    "sha256": "2f7833b52f01f3ba039bb80a9ed43ac023809e42f94e660d3fa4668e77f5ae7f"
+  },
+  {
+    "path": "Local offer.txt",
+    "sha256": "7e41699ed8cd8c9e7c7c12f53e35aa4138a957c3d9f7354308ed24a7bc1f7e72"
+  },
+  {
+    "path": "Rider.png",
+    "sha256": "c202b07d3af5e7146cc5dc79e37443b6ee99252249986e65f41fceda819c12d5"
+  },
+  {
+    "path": "Shift brief.txt",
+    "sha256": "660cb0d6c21c93f2e2ff079bb1f68766115263660551ca3cab1e3ac7ae93c0c5"
+  },
+  {
+    "path": "Spares.csv",
+    "sha256": "e41da57a031df89c38ca2fb168e8f64afbe99d039da9197ae224fe2d05132edc"
+  },
+  {
+    "path": "Unsafe cells.csv",
+    "sha256": "7d0da9c81c6a1cd3b30f9be8af78acf7beaaf507748856a8755efa111aaacc2e"
+  }
+]

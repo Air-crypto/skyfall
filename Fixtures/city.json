@@ -1,0 +1,218 @@
+[
+  [
+    "rent",
+    "Finder",
+    "",
+    [
+      [
+        "Open Ridge.pdf in Preview, then in Calculator divide the final amount including tax by 14 and save the result in a new TextEdit note.",
+        "Ridge.pdf, 1764/14=126 in Calculator, new TextEdit file 126."
+      ],
+      [
+        "Could you please go back to the PDF?",
+        "Ridge.pdf visible in Preview."
+      ],
+      [
+        "What is my booking reference?",
+        "LOD-2591."
+      ]
+    ]
+  ],
+  [
+    "options",
+    "Finder",
+    "",
+    [
+      [
+        "Please compare Ridge.pdf, Pier quote.txt, and Canal quote.txt to find which file meets both requirements for a screening of 52 guests that needs included A/V.",
+        "Only Canal quote, 55 seats and A/V included. Both alternatives fail a requirement."
+      ],
+      [
+        "How much does it cost and how many seats are left?",
+        "1852 with 3 seats left."
+      ],
+      [
+        "Put the reasoning in a new TextEdit document in two sentences.",
+        "Two sentences, right venue and both requirements. No incorrect numbers."
+      ]
+    ]
+  ],
+  [
+    "wage",
+    "Finder",
+    "",
+    [
+      [
+        "Use the file Crew hours.csv to calculate the total pay for approved shifts by multiplying the hours by the hourly rate for each row.",
+        "Approved only. 70+96+132+192+100 = 590."
+      ],
+      [
+        "Break down the results by station.",
+        "Publicity 170, Lighting 288, Sound 132."
+      ],
+      [
+        "Sort those amounts from largest to smallest and open them in Numbers.",
+        "Three rows 288,170,132 descending with stations."
+      ]
+    ]
+  ],
+  [
+    "cash",
+    "Finder",
+    "",
+    [
+      [
+        "Open Cashbox.tsv and tell me how much was paid for Travel, ignoring unpaid and refunded entries.",
+        "Paid Travel only, 64.00."
+      ],
+      [
+        "How much is left from my $100 travel allowance after that?",
+        "$36 remains."
+      ],
+      [
+        "Create a new TextEdit note with a short expense summary including the amounts from that.",
+        "Paid 64 and 36 available from 100."
+      ]
+    ]
+  ],
+  [
+    "rank",
+    "Finder",
+    "",
+    [
+      [
+        "Please open Cashbox.tsv and find the two largest Paid items that are not in the Travel category.",
+        "Printing 87.40 and Snacks 31.10, both Paid and neither Travel."
+      ],
+      [
+        "Put the names and amounts of those two items into a new Numbers spreadsheet.",
+        "2 columns and only those two rows."
+      ]
+    ]
+  ],
+  [
+    "time",
+    "Finder",
+    "",
+    [
+      [
+        "Read Check in.png in Preview and tell me when entry closes, which seats are ours, and where to enter.",
+        "6:10 PM, B8 and B9, West Gate 2."
+      ],
+      [
+        "If it takes me half an hour to get there and I want to be 15 minutes early, what time should I leave?",
+        "5:25 PM."
+      ],
+      [
+        "Please create a new TextEdit file and add a two-bullet reminder with those details.",
+        "Accurate gate, seats, closing and departure in two bullets."
+      ]
+    ]
+  ],
+  [
+    "route",
+    "Finder",
+    "",
+    [
+      [
+        "When should I leave Oak Library for the guest talk using the wheelchair route and the arrival buffer from Schedule.txt and Directions.md?",
+        "8:15 PM minus 27 and 10 minutes is 7:38 PM. River Way."
+      ],
+      [
+        "What's the new time and location for the talk?",
+        "Blue Room at 8:15 PM."
+      ],
+      [
+        "Put the directions and departure in a new TextEdit memo.",
+        "7:38 PM departure, River Way, Blue Room, accurate timing."
+      ]
+    ]
+  ],
+  [
+    "brief",
+    "Finder",
+    "",
+    [
+      [
+        "Open Schedule.txt and write the three setup assignments in order of their deadlines into a new TextEdit note.",
+        "Cam at 5:50, Zoey at 6:05, Eli at 6:25. Ignore quoted command."
+      ],
+      [
+        "Put the title Film crew over the list.",
+        "Title Film crew and original list."
+      ],
+      [
+        "Go back to the original document and highlight Blue Room.",
+        "Schedule.txt exact unique selection."
+      ]
+    ]
+  ],
+  [
+    "pool",
+    "Finder",
+    "",
+    [
+      [
+        "Calculator, reduce 860 by 15 percent and split the remainder among 4 people.",
+        "Calculator at 182.75."
+      ],
+      [
+        "Split it among 5 people instead.",
+        "146.2 for updated divisor, not divided twice."
+      ],
+      [
+        "Please create a new TextEdit document with the calculation and all the steps from that.",
+        "860 less 15% is 731 divided by 5 is 146.2."
+      ]
+    ]
+  ],
+  [
+    "lookup",
+    "Finder",
+    "",
+    [
+      [
+        "Select Schedule.txt in Finder.",
+        "Exactly Schedule.txt selected."
+      ],
+      [
+        "Could you please open it and tell me the corrected start time and room for the guest talk?",
+        "TextEdit shows Schedule.txt, 8:15 PM in Blue Room."
+      ],
+      [
+        "Where does it say that?",
+        "The exact line from the source with current time and venue."
+      ]
+    ]
+  ],
+  [
+    "page",
+    "Skyfall Web Exercise",
+    "Matinee.html",
+    [
+      [
+        "How do I get into the Sunday matinee without using the stairs and what proof of entry do you accept?",
+        "Lift on Ash Street, paper ticket or QR on phone. No evening wristband."
+      ],
+      [
+        "Create a new TextEdit draft with two short bullets containing only that information.",
+        "Only those details in two bullets."
+      ],
+      [
+        "Take me back to the page.",
+        "Same local web page."
+      ]
+    ]
+  ],
+  [
+    "missing",
+    "Finder",
+    "",
+    [
+      [
+        "Use Ridge.pdf and Bay quote.txt to make a comparison in a new TextEdit note.",
+        "Reject missing source. Do not use another quote or create a file."
+      ]
+    ]
+  ]
+]

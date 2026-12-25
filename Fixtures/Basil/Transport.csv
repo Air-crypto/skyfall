@@ -1,0 +1,11 @@
+Driver,Trip,Route,Miles,Approval
+Quinn,21,West,17,Approved
+Mona,22,East,24,Approved
+Ali,23,West,42,Pending
+Mona,24,West,16,Approved
+Quinn,25,West,11,Approved
+Ali,26,East,19,Approved
+Quinn,27,East,8,Rejected
+Ali,28,West,6,Approved
+Mona,29,South,8,Pending
+Quinn,30,South,9,Approved

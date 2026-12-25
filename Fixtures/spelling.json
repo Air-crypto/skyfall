@@ -1,0 +1,55 @@
+[
+  [
+    "plain",
+    "Finder",
+    "",
+    [
+      [
+        "read talks dot md what time does the glass demonstration start",
+        "1:55 PM"
+      ],
+      [
+        "what time will it finish",
+        "2:45 PM"
+      ],
+      [
+        "and what would that be in 24 hour time",
+        "14:45"
+      ]
+    ]
+  ],
+  [
+    "charge",
+    "Finder",
+    "",
+    [
+      [
+        "open service dot t x t how much do we still owe",
+        "Open Service.txt in TextEdit, give the balance of $687."
+      ],
+      [
+        "how much is that if we split it evenly between six people",
+        "$114.50 per person."
+      ],
+      [
+        "please put that calculation in a fresh textedit document",
+        "A new TextEdit file with the 687 divided by 6 calculation and 114.5."
+      ]
+    ]
+  ],
+  [
+    "letters",
+    "Finder",
+    "",
+    [
+      [
+        "open talks dot m d when does the history lecture start",
+        "Open Talks.md in TextEdit, give 11:30 AM."
+      ],
+      [
+        "when will it end",
+        "12:20 PM."
+      ]
+    ]
+  ]
+]

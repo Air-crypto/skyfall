@@ -1,0 +1,38 @@
+[
+  {
+    "path": "Guidelines.html",
+    "sha256": "81a47e0448c4ea079c43277c907829227da5a3b5ad263ca5b3240336bbb04d66"
+  },
+  {
+    "path": "Labels.txt",
+    "sha256": "3ccdf2646bfaaad8617e887419884785eba2269bca2b1354662e024d5d25104a"
+  },
+  {
+    "path": "Orders.csv",
+    "sha256": "1051727c226e5804ad5b893530d8ed4e322d24396ad123f3cfb4b3d3040518da"
+  },
+  {
+    "path": "Records.csv",
+    "sha256": "48b4dbb01636c57506965037a8dcc2db0dc28a3ec6e6ea02723cc56a4ceb6afb"
+  },
+  {
+    "path": "Release.md",
+    "sha256": "c4a9969dc0cd643b7cfad8e90e761f5bc3fa61b355e97f12391c997a2011b06b"
+  },
+  {
+    "path": "Screens.txt",
+    "sha256": "2d8a5fc6dd61c085ef3d185725bbf74ca0f9f70f8bb1d1159565380cfc2587eb"
+  },
+  {
+    "path": "Stencils.pdf",
+    "sha256": "df310ac5cec090256025b8437885c0e36b1be2bb413d6b5b57470e3695168a49"
+  },
+  {
+    "path": "Suppliers.csv",
+    "sha256": "234e26a732a9909cba1685a13f38936bc0c7790a82adc229962440f571c48c15"
+  },
+  {
+    "path": "Timetable.png",
+    "sha256": "2cac3a5e2c95baf719ac5fabefcfeeb9143b5a6d10d73922d8f274714ddbcad9"
+  }
+]

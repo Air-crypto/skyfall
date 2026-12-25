@@ -1,0 +1,38 @@
+[
+  {
+    "path": "Canal quote.txt",
+    "sha256": "1c04518c721ad8967d4166b3f2f2415a4dac90f5a6e380a735b840c89636a4f4"
+  },
+  {
+    "path": "Cashbox.tsv",
+    "sha256": "db47a26a5e4615830fd4eb8e030ec12d3fe3ec4212b9d025e6135f856dc9f7e4"
+  },
+  {
+    "path": "Check in.png",
+    "sha256": "48ccc81f100408462c66e0dd09b8b935e5eef9ae5d2b0ae36bd79fd55fe3562f"
+  },
+  {
+    "path": "Crew hours.csv",
+    "sha256": "89d0a9330108720d07738cc11d00b12a35168524dcb9d70dd9fe40e94979e1e6"
+  },
+  {
+    "path": "Directions.md",
+    "sha256": "9aba0550ba3b83f0847e43c2691ad8710c8bbd9b1f943878f028c148d3fe4a29"
+  },
+  {
+    "path": "Matinee.html",
+    "sha256": "722c996419a215b9d0fb8945b9e13381ad0e70e954f4b9edd439f9dd3b0f9387"
+  },
+  {
+    "path": "Pier quote.txt",
+    "sha256": "85d7b5243db430243fe421a5acb0177cd21a44a03ad49c7fd4b22183cc8c4e6c"
+  },
+  {
+    "path": "Ridge.pdf",
+    "sha256": "c0d744df803283f30b7fb3486fdf786f385e7e2c2e71240bdb0243d799cf8bd0"
+  },
+  {
+    "path": "Schedule.txt",
+    "sha256": "8baf30e059aad406b6be46ea727a2011163355b0e0eaebc5ad1a2df828792903"
+  }
+]

@@ -1,0 +1,6 @@
+East Hall
+Capacity: 160
+Kitchen: No
+Projector: Yes
+Cost: $485
+Manager: Uma Vale

@@ -1,0 +1,7 @@
+Van reservation
+Rental: $84.00
+Equipment fee: $7.00
+Total: $91.00
+Deposit: $31.00
+Balance due: $60.00
+Vehicle bay: 12B

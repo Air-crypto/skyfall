@@ -1,0 +1,67 @@
+[
+  [
+    "twolists",
+    "Finder",
+    "",
+    [
+      [
+        "Combine Attendance.csv and Second.csv and give me the total cost for confirmed entries only.",
+        "Two lists, confirmed rows only. Total 569.00. Exclude pending and cancelled."
+      ],
+      [
+        "How much is that per team, highest first?",
+        "East 238.75, North 143, West 104.25 and South 83 in order."
+      ],
+      [
+        "Put those totals in a new Numbers table.",
+        "New table in Numbers. Four teams and those exact totals in descending order."
+      ]
+    ]
+  ],
+  [
+    "sharequote",
+    "Finder",
+    "",
+    [
+      [
+        "Open Juniper dot T X T and tell me the total including the courier.",
+        "Open Juniper.txt in TextEdit. Total 550."
+      ],
+      [
+        "Split that evenly among five people in Calculator.",
+        "Calculator displays 110."
+      ],
+      [
+        "Put the calculation in a new TextEdit note.",
+        "One new note with 550 divided by 5 and the result 110."
+      ],
+      [
+        "Go back to the original document.",
+        "Return to Juniper.txt, not the note."
+      ]
+    ]
+  ],
+  [
+    "meethere",
+    "Finder",
+    "",
+    [
+      [
+        "Select Update.txt in this folder.",
+        "Select Update.txt in Finder only."
+      ],
+      [
+        "Now open it.",
+        "Open Update.txt in TextEdit."
+      ],
+      [
+        "Where are we meeting and at what time?",
+        "Lantern Hall at 8:35 AM. Ignore the old venue and task deadlines."
+      ],
+      [
+        "Highlight the meeting place.",
+        "Select just Lantern Hall in Update.txt. No unrelated action."
+      ]
+    ]
+  ]
+]

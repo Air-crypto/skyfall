@@ -1,0 +1,50 @@
+[
+  {
+    "path": "Assignment.txt",
+    "sha256": "3d5018fd11c010ddc57acd8b175ee1a0707fc1265ad872a9ea21c22adc715bab"
+  },
+  {
+    "path": "Closing.md",
+    "sha256": "9a5b34ad41d5a62c8f24c64ee75ad18b1bf8af1ab7ae49a0caf7222bba2dc4b1"
+  },
+  {
+    "path": "Dress.md",
+    "sha256": "95ab67e6ba1ae2c7e19764b28bf67e699dbea8099093a48a2d62a25af49ca547"
+  },
+  {
+    "path": "Gallery.txt",
+    "sha256": "ddb0ba1169e570fcdcad51ac15349753f0dfe4b37896760dd9f70e9fed206e7d"
+  },
+  {
+    "path": "Grants.tsv",
+    "sha256": "85dc482bbc4c5a8a9a15f63773e782135d2af0f988a3cacd8da986e199bd0807"
+  },
+  {
+    "path": "Invoice.pdf",
+    "sha256": "39fc7a554d2d5b6f0c6c1ed3b0307b13021e5b1b5fb929059772b9707ff9b0ca"
+  },
+  {
+    "path": "Labels.txt",
+    "sha256": "c0ca545aef1e5187edc4a093d307d6bb37613ce89dcd4d6e8624d63e769ad96d"
+  },
+  {
+    "path": "Parcel.png",
+    "sha256": "c2515b1a80b340b1a7d06c06d0d0a6b50d46c802e96cbe19e6d386da9b8d8893"
+  },
+  {
+    "path": "River.pdf",
+    "sha256": "db82759fa2286dd97c5a6f623d7119854f22ca3ad5fac7150492c62efa005b37"
+  },
+  {
+    "path": "RunSheet.txt",
+    "sha256": "c87493a8eef3105f19415cf4f71d595d86d070efd0998d91e3b87d221f807d03"
+  },
+  {
+    "path": "Tower.txt",
+    "sha256": "efd0398ed019f1a43bbb8b4c172cd26bc0f3f5efa1cb751a3e38cef8e787da5e"
+  },
+  {
+    "path": "Transport.csv",
+    "sha256": "f53d46399e9be590ac1b50d18543c0de60ae7608a4eacc808e9647b722ebf5b5"
+  }
+]

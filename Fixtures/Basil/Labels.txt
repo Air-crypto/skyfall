@@ -1,0 +1,6 @@
+Program labels for Melrose Theatre
+Label printing: $98.45
+Tax: $7.38
+Grand total: $105.83
+Balance due: $53.92
+Reference: LPW-9023

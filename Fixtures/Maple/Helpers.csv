@@ -1,0 +1,10 @@
+Name,Session,Status,Hours,Team
+Cam,Early,Completed,3.5,Kitchen
+Alia,Early,Completed,2,Hall
+Evan,Early,Cancelled,4,Hall
+Sam,Late,Completed,6,Hall
+Cam,Late,Completed,4.5,Kitchen
+Evan,Late,Completed,3,Kitchen
+Alia,Late,Cancelled,6,Kitchen
+Nan,Late,Completed,2,Kitchen
+Jo,Early,Completed,2,Hall

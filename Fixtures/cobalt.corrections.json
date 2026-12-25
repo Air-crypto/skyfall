@@ -1,0 +1,191 @@
+[
+  {
+    "task": "payments",
+    "turn": 1,
+    "generated": "Hey Siri, add up the unpaid balance from Coffee.pdf and Flowers.txt.",
+    "asked": "Add up the unpaid balance from Coffee.pdf and Flowers.txt.",
+    "modified": false
+  },
+  {
+    "task": "payments",
+    "turn": 2,
+    "generated": "Open Calculator and divide the result by four.",
+    "asked": "Open Calculator and divide the result by four.",
+    "modified": false
+  },
+  {
+    "task": "payments",
+    "turn": 3,
+    "generated": "Could you please save this to a new TextEdit note named \"Meeting Notes 2024-10-27.txt\"?",
+    "asked": "Could you please save this to a new TextEdit note?",
+    "modified": true
+  },
+  {
+    "task": "closing",
+    "turn": 1,
+    "generated": "Hey Siri, open Readme.md in TextEdit and ask where to leave the cash box.",
+    "asked": "Open Readme.md in TextEdit and ask where to leave the cash box.",
+    "modified": false
+  },
+  {
+    "task": "closing",
+    "turn": 2,
+    "generated": "Could you please copy those four numbered steps and paste them into a new TextEdit document?",
+    "asked": "Could you please copy those four numbered steps and paste them into a new TextEdit document?",
+    "modified": false
+  },
+  {
+    "task": "closing",
+    "turn": 3,
+    "generated": "Hey Siri, go back to the source and highlight Elena.",
+    "asked": "Go back to the source and highlight Elena.",
+    "modified": false
+  },
+  {
+    "task": "drivers",
+    "turn": 1,
+    "generated": "Could you please calculate the mileage reimbursements from Allowance.csv by multiplying the miles by the rate and only counting the approved rows?",
+    "asked": "Could you please calculate the mileage reimbursements by school from Allowance.csv by multiplying the miles by the rate and only counting the approved rows?",
+    "modified": true
+  },
+  {
+    "task": "drivers",
+    "turn": 2,
+    "generated": "Hey Siri, sort the school totals file highest to lowest.",
+    "asked": "Sort the school totals highest to lowest.",
+    "modified": true
+  },
+  {
+    "task": "drivers",
+    "turn": 3,
+    "generated": "Hey Siri, open those results in Numbers.",
+    "asked": "Open those results in Numbers.",
+    "modified": false
+  },
+  {
+    "task": "rainplan",
+    "turn": 1,
+    "generated": "Hey Siri, read Weather.txt in TextEdit and tell me where and when the Saturday event is in the rain.",
+    "asked": "Read Weather.txt in TextEdit and tell me where and when the Saturday event is in the rain.",
+    "modified": false
+  },
+  {
+    "task": "rainplan",
+    "turn": 2,
+    "generated": "Hey Siri, what should I bring if I'm an author?",
+    "asked": "What should I bring if I'm an author?",
+    "modified": false
+  },
+  {
+    "task": "rainplan",
+    "turn": 3,
+    "generated": "Could you please create a new TextEdit note for me with the answers from 12345 and 67890?",
+    "asked": "Could you please create a new TextEdit note for me with the two answers?",
+    "modified": true
+  },
+  {
+    "task": "tickets",
+    "turn": 1,
+    "generated": "Hey Siri, open Tickets.png in Preview and tell me the total including fees.",
+    "asked": "Open Tickets.png in Preview and tell me the total including fees.",
+    "modified": false
+  },
+  {
+    "task": "tickets",
+    "turn": 2,
+    "generated": "Hey Siri, could you please calculate the price after a 15 percent discount in the Calculator app?",
+    "asked": "Could you please calculate the price after a 15 percent discount in the Calculator app?",
+    "modified": false
+  },
+  {
+    "task": "tickets",
+    "turn": 3,
+    "generated": "Hey Siri, go back to the receipt in Preview.",
+    "asked": "Go back to the receipt in Preview.",
+    "modified": false
+  },
+  {
+    "task": "targets",
+    "turn": 1,
+    "generated": "Could you please use Results.csv to find the neighborhoods that missed their target on Friday and show me the difference for each one?",
+    "asked": "Could you please use Results.csv to find the neighborhoods that missed their target on Friday and show me the difference for each one?",
+    "modified": false
+  },
+  {
+    "task": "targets",
+    "turn": 2,
+    "generated": "Hey Siri, what about Saturday instead?",
+    "asked": "What about Saturday instead?",
+    "modified": false
+  },
+  {
+    "task": "targets",
+    "turn": 3,
+    "generated": "Put the Saturday shortfalls in Numbers.",
+    "asked": "Put the Saturday shortfalls in Numbers.",
+    "modified": false
+  },
+  {
+    "task": "pickupplan",
+    "turn": 1,
+    "generated": "Hey Siri, open Voicemail.txt and turn the pickup plan into a three-bullet checklist in a new TextEdit document.",
+    "asked": "Open Voicemail.txt and turn the pickup plan without calling ahead into a three-bullet checklist in a new TextEdit document.",
+    "modified": true
+  },
+  {
+    "task": "pickupplan",
+    "turn": 2,
+    "generated": "Hey Siri, add a title called Signed books.",
+    "asked": "Add a title called Signed books.",
+    "modified": false
+  },
+  {
+    "task": "pickupplan",
+    "turn": 3,
+    "generated": "Hey Siri, could you please return to the original transcript for the file named \"meeting_notes_v2.docx\"?",
+    "asked": "Could you please return to the original transcript?",
+    "modified": true
+  },
+  {
+    "task": "delivery",
+    "turn": 1,
+    "generated": "Hey Siri, in Blue.txt and Red.pdf, who can deliver by May 25 and how much extra does that cost?",
+    "asked": "In Blue.txt and Red.pdf, who can deliver by May 25 and how much extra does that cost?",
+    "modified": false
+  },
+  {
+    "task": "delivery",
+    "turn": 2,
+    "generated": "Hey Siri, could you please open the earlier one?",
+    "asked": "Could you please open the earlier one?",
+    "modified": false
+  },
+  {
+    "task": "delivery",
+    "turn": 3,
+    "generated": "Hey Siri, what's the tracking ID for the package in my Messages app?",
+    "asked": "What's the tracking ID for the package?",
+    "modified": true
+  },
+  {
+    "task": "readers",
+    "turn": 1,
+    "generated": "Could you please check if a brand new reader can come twice without joining on this page?",
+    "asked": "Could you please check if a brand new reader can come twice without joining on this page?",
+    "modified": false
+  },
+  {
+    "task": "readers",
+    "turn": 2,
+    "generated": "Hey Siri, after I sign up for that, how do I do it and what does it cost?",
+    "asked": "After that, how do I sign up and what does it cost?",
+    "modified": true
+  },
+  {
+    "task": "readers",
+    "turn": 3,
+    "generated": "Hey Siri, write a TextEdit note with the registration instructions and cost for the 2024 iPhone 15 Pro Max.",
+    "asked": "Write a TextEdit note with the registration instructions and cost.",
+    "modified": true
+  }
+]

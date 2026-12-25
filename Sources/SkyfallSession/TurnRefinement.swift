@@ -1,0 +1,120 @@
+import Foundation
+
+/// "For me" can finish a request without starting a new turn. Only trim
+/// it from requests with a closed, referential object. Never rewrite a
+/// filename, quoted text, search term, typed value or free-form message.
+enum TurnRefinement {
+    static func complete(_ input: String) -> String {
+        guard input.count <= 400,
+            let m = LocalText.match(#"^(.+?)(?:,?\s+for me)(?:,?\s+please)?[.?!\s]*$"#, input)
+        else { return input }
+        let base = m[1]
+        let q = LocalText.request(base)
+        guard
+            !LocalText.has(
+                #"[\n\r"“”:/]|(?:^| )(?:and|or|then|send|enter|type|press|click|fill|called|named|email|instead|without|except|not|never)\b"#,
+                q)
+        else { return input }
+        if MentionedSpan.role(q) != nil || MentionedSpan.role(q + " you mentioned") != nil
+            || DialogueFollow.justOpen(q)
+        {
+            return base
+        }
+        if LocalText.has(
+            #"^(?:put|show|display|copy|save|move|bring|give me|open|write|export|record) (?:(?:it|that|this|them)|(?:the|that|this|those|these|our|your) (?:last |previous |full |entire |final |current |same |new )?(?:calculation|breakdown|table|total|answer|result|results|list|summary|numbers|response|figures|amount|checklist|details)) (?:as|in|to|into|using|with|on) (?:(?:a|the|new|fresh|separate|local) ){0,4}(?:(?:text ?edit|numbers|calculator)(?: (?:document|table|file|note|draft|spreadsheet))?|note|document|table|spreadsheet|draft)$"#,
+            q)
+        {
+            return base
+        }
+        return input
+    }
+    /// Classify an interrogative about an outstanding amount. No imperative
+    /// or second verb is stripped. The full normal safety checks still apply.
+    static func balanceQuestion(_ q: String) -> String {
+        LocalText.replace(
+            #"^((?:tell me |check |find out )?(?:how much (?:money )?(?:is |do (?:i|we) have |have (?:i|we) got )?|what(?:'s| is) (?:the )?(?:amount |balance )?))(?:still (?:left )?|left |remaining )to pay(?= (?:in total|on|for|from|across|between|according to|altogether|based on|in|using)\b|$)"#,
+            q, "$1outstanding")
+    }
+}
+
+extension RowAnalysis {
+    /// A single follow-up can change both a categorical slice and the
+    /// grouping column. Resolve the new label against the whole input and
+    /// let scopedAgain keep every other verified predicate and the metric.
+    func regroupedSlice(_ q: String) throws -> (value: String, group: Int)? {
+        let folded = LocalText.folded(LocalText.request(q))
+        guard
+            let pair = LocalText.match(
+                #"^(?:(?:actually|instead|now|okay|and|then) )?(?:just|only|only for|just for|for|what about|how about|show me (?:just|only)|restrict (?:it|that|them) to) (?:just |only |for |the ){0,3}([\p{L}\d ]{1,75}?) (?:and )?(?:broken down|grouped|split|sorted into groups|broken out|break (?:it|that|them) down|group (?:it|that|them)|breakdown) by (?:the )?([\p{L}\d ]{1,55}?)(?: instead| this time| please)?$"#,
+                folded)
+        else { return nil }
+        let fields = table.headers.indices.filter { Rows.forms(table.headers[$0]).contains(pair[2]) }
+        guard fields.count == 1, let index = fields.first, index != previous?.column else {
+            throw Problem.clarify(
+                "Which column should I group by? I see " + table.headers.joined(separator: ", ") + ".")
+        }
+        return (pair[1], index)
+    }
+}
+
+extension CivilTime {
+    /// Accept a repeated minute unit in a stated sequence ("twenty
+    /// minutes to drive and five to park"). If a duration could be
+    /// omitted or a range was spoken, don't silently use a partial sum.
+    static func requestedDurations(_ input: String) throws -> [Int] {
+        let given = durations(input)
+        guard
+            LocalText.has(
+                #"\b(?:leave|depart|head out|start|arrive|earlier|later|allow|travel|drive|park|walk|set off|before|after|return|get there)\b"#,
+                input)
+        else { return given }
+        let unclear = RowAnalysis.Problem.clarify(
+            "How many minutes should I allow for each step? Please include the units.")
+        let units = "(?:" + ExactNumber.ones[1...9].joined(separator: "|") + ")"
+        let simple = "(?:" + ExactNumber.tens[2...].joined(separator: "|") + ")(?:[ -]" + units + ")?"
+        let number = "(?:[0-9]{1,4}|" + simple + "|" + ExactNumber.ones[1...19].joined(separator: "|") + ")"
+        // A hyphen inside a spoken number isn't a range.
+        let rangeInput = LocalText.replace(
+            #"\b("# + ExactNumber.tens[2...].joined(separator: "|") + ")-(" + units + #")\b"#, input, "$1 $2")
+        if LocalText.has(
+            #"\b"# + number + #"(?:\s*[-–—]\s*| (?:or|to) )"# + number + #"[ -]+(?:minutes?|mins?|hours?|hrs?)\b"#,
+            rangeInput)
+        {
+            throw unclear
+        }
+        if given.count > 1,
+            LocalText.has(
+                #"\b(?:includes?|including|already included|included in|overlaps?|during|parallel|while|simultaneously|at the same time|of (?:those|these|which)|instead of|rather than|except|either|or|alternatively)\b"#,
+                input)
+        {
+            throw unclear
+        }
+        let lead =
+            #"\b(?:and (?:then )?(?:(?:another|an extra|an additional) )?|plus (?:another |an extra |an additional )?|another |an extra |an additional |then )("#
+            + number + #")\b"#
+        let goal =
+            #"(?= (?:to (?:get there|drive|load|unload|park|wait|walk|check in|sign in|arrive|prepare|prep|set up|register|transfer|board|change|clear security|find (?:a )?parking|reach|(?:get|collect|pick up|find|grab|return|drop off) (?:a |the |my |our |their )?(?:pass(?:es)?|boarding pass(?:es)?|(?:badge|key|coat|ticket|bag|uniform|material|rental|permit|registration|packet)s?|luggage|baggage|equipment|supplies))|for (?:parking|walking|driving|traffic|security|check[- ]?in|boarding|travel|setup|registration|loading|unloading|transfers?|a buffer|the walk|the drive)|as (?:a )?buffer|more to (?:park|walk|drive|board|check in)|extra (?:to|for))\b)"#
+        let omitted = LocalText.groups(lead + goal, input, limit: 8)
+        if omitted.isEmpty {
+            if !given.isEmpty,
+                LocalText.has(
+                    #"\b(?:another|an extra|an additional|plus) "# + number
+                        + #"\b(?![ -]*(?:minutes?|hours?|hrs?|mins?|min|m|h)\b)"#, input)
+            {
+                throw unclear
+            }
+            return given
+        }
+        guard !given.isEmpty, omitted.count <= 5,
+            LocalText.has(#"\b(?:minutes?|mins?|min)\b"#, input),
+            !LocalText.has(
+                #"\b(?:hours?|hrs?|h|half|quarter|seconds?|secs?|including|included|includes|overlaps?|either|or|instead|simultaneous|during|while|at the same time|parallel|less|between)\b"#,
+                input),
+            let split = input.range(of: lead + goal, options: [.regularExpression, .caseInsensitive]),
+            !durations(String(input[..<split.lowerBound])).isEmpty
+        else { throw unclear }
+        let result = durations(LocalText.replace(lead + goal, input, "$0 minutes"))
+        guard result.count == given.count + omitted.count else { throw unclear }
+        return result
+    }
+}

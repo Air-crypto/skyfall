@@ -1,0 +1,374 @@
+[
+  [
+    [
+      "roster",
+      "Finder",
+      "",
+      [
+        [
+          "using stewards dot csv and rota dot csv, tell me who is covering the west booth and when they start.",
+          "Nina Zhang at 9:45 AM"
+        ],
+        [
+          "and when do they finish?",
+          "2:10 PM"
+        ],
+        [
+          "what time do they start again?",
+          "9:45 AM"
+        ]
+      ]
+    ],
+    [
+      "procurement",
+      "Finder",
+      "",
+      [
+        [
+          "from purchase dot csv, total the approved quantities by supplier in descending order.",
+          "Sawyer 31, Oriole 29, Reed 18"
+        ],
+        [
+          "include the pending ones too.",
+          "Oriole 53, Sawyer 39, Reed 31. Exclude cancelled."
+        ],
+        [
+          "make a numbers table with the new breakdown.",
+          "Table with updated totals only."
+        ]
+      ]
+    ],
+    [
+      "inventory",
+      "Finder",
+      "",
+      [
+        [
+          "use pantry dot csv to work out which items are below target and how many of each we need.",
+          "Trays 105, Cups 68, Towels 1. No other items."
+        ],
+        [
+          "put just the shortages in a new numbers spreadsheet.",
+          "Table with three shortfalls and no other items."
+        ]
+      ]
+    ],
+    [
+      "costs",
+      "Finder",
+      "",
+      [
+        [
+          "open service dot txt and tell me the amount still due.",
+          "687"
+        ],
+        [
+          "what does that work out to split three ways?",
+          "229"
+        ],
+        [
+          "actually, split it between six of us instead.",
+          "114.50"
+        ]
+      ]
+    ],
+    [
+      "program",
+      "Finder",
+      "",
+      [
+        [
+          "read talks dot md. what time does the glass demonstration start?",
+          "1:55 PM"
+        ],
+        [
+          "what time will it finish?",
+          "2:45 PM"
+        ],
+        [
+          "and what would that be in 24 hour time?",
+          "14:45"
+        ]
+      ]
+    ]
+  ],
+  [
+    [
+      "roster",
+      "Finder",
+      "",
+      [
+        [
+          "using stewards dot csv and rota dot csv tell me who is covering the west booth and when they start",
+          "Nina Zhang at 9:45 AM"
+        ],
+        [
+          "and when do they finish",
+          "2:10 PM"
+        ],
+        [
+          "what time do they start again",
+          "9:45 AM"
+        ]
+      ]
+    ],
+    [
+      "procurement",
+      "Finder",
+      "",
+      [
+        [
+          "from purchase dot csv total the approved quantities by supplier in descending order",
+          "Sawyer 31, Oriole 29, Reed 18"
+        ],
+        [
+          "include the pending ones too",
+          "Oriole 53, Sawyer 39, Reed 31. Exclude cancelled."
+        ],
+        [
+          "make a numbers table with the new breakdown",
+          "Table with updated totals only."
+        ]
+      ]
+    ],
+    [
+      "inventory",
+      "Finder",
+      "",
+      [
+        [
+          "use pantry dot csv to work out which items are below target and how many of each we need",
+          "Trays 105, Cups 68, Towels 1. No other items."
+        ],
+        [
+          "put just the shortages in a new numbers spreadsheet",
+          "Table with three shortfalls and no other items."
+        ]
+      ]
+    ],
+    [
+      "costs",
+      "Finder",
+      "",
+      [
+        [
+          "open service dot txt and tell me the amount still due",
+          "687"
+        ],
+        [
+          "what does that work out to split three ways",
+          "229"
+        ],
+        [
+          "actually split it between six of us instead",
+          "114.50"
+        ]
+      ]
+    ],
+    [
+      "program",
+      "Finder",
+      "",
+      [
+        [
+          "read talks dot md what time does the glass demonstration start",
+          "1:55 PM"
+        ],
+        [
+          "what time will it finish",
+          "2:45 PM"
+        ],
+        [
+          "and what would that be in 24 hour time",
+          "14:45"
+        ]
+      ]
+    ]
+  ],
+  [
+    [
+      "roster",
+      "Finder",
+      "",
+      [
+        [
+          "using stewards dot c s v and rota dot c s v, tell me who is covering the west booth and when they start.",
+          "Nina Zhang at 9:45 AM"
+        ],
+        [
+          "and when do they finish?",
+          "2:10 PM"
+        ],
+        [
+          "what time do they start again?",
+          "9:45 AM"
+        ]
+      ]
+    ],
+    [
+      "procurement",
+      "Finder",
+      "",
+      [
+        [
+          "from purchase dot c s v, total the approved quantities by supplier in descending order.",
+          "Sawyer 31, Oriole 29, Reed 18"
+        ],
+        [
+          "include the pending ones too.",
+          "Oriole 53, Sawyer 39, Reed 31. Exclude cancelled."
+        ],
+        [
+          "make a numbers table with the new breakdown.",
+          "Table with updated totals only."
+        ]
+      ]
+    ],
+    [
+      "inventory",
+      "Finder",
+      "",
+      [
+        [
+          "use pantry dot c s v to work out which items are below target and how many of each we need.",
+          "Trays 105, Cups 68, Towels 1. No other items."
+        ],
+        [
+          "put just the shortages in a new numbers spreadsheet.",
+          "Table with three shortfalls and no other items."
+        ]
+      ]
+    ],
+    [
+      "costs",
+      "Finder",
+      "",
+      [
+        [
+          "open service dot t x t and tell me the amount still due.",
+          "687"
+        ],
+        [
+          "what does that work out to split three ways?",
+          "229"
+        ],
+        [
+          "actually, split it between six of us instead.",
+          "114.50"
+        ]
+      ]
+    ],
+    [
+      "program",
+      "Finder",
+      "",
+      [
+        [
+          "read talks dot md. what time does the glass demonstration start?",
+          "1:55 PM"
+        ],
+        [
+          "what time will it finish?",
+          "2:45 PM"
+        ],
+        [
+          "and what would that be in 24 hour time?",
+          "14:45"
+        ]
+      ]
+    ]
+  ],
+  [
+    [
+      "roster",
+      "Finder",
+      "",
+      [
+        [
+          "using stewards dot c s v and rota dot c s v tell me who is covering the west booth and when they start",
+          "Nina Zhang at 9:45 AM"
+        ],
+        [
+          "and when do they finish",
+          "2:10 PM"
+        ],
+        [
+          "what time do they start again",
+          "9:45 AM"
+        ]
+      ]
+    ],
+    [
+      "procurement",
+      "Finder",
+      "",
+      [
+        [
+          "from purchase dot c s v total the approved quantities by supplier in descending order",
+          "Sawyer 31, Oriole 29, Reed 18"
+        ],
+        [
+          "include the pending ones too",
+          "Oriole 53, Sawyer 39, Reed 31. Exclude cancelled."
+        ],
+        [
+          "make a numbers table with the new breakdown",
+          "Table with updated totals only."
+        ]
+      ]
+    ],
+    [
+      "inventory",
+      "Finder",
+      "",
+      [
+        [
+          "use pantry dot c s v to work out which items are below target and how many of each we need",
+          "Trays 105, Cups 68, Towels 1. No other items."
+        ],
+        [
+          "put just the shortages in a new numbers spreadsheet",
+          "Table with three shortfalls and no other items."
+        ]
+      ]
+    ],
+    [
+      "costs",
+      "Finder",
+      "",
+      [
+        [
+          "open service dot t x t and tell me the amount still due",
+          "687"
+        ],
+        [
+          "what does that work out to split three ways",
+          "229"
+        ],
+        [
+          "actually split it between six of us instead",
+          "114.50"
+        ]
+      ]
+    ],
+    [
+      "program",
+      "Finder",
+      "",
+      [
+        [
+          "read talks dot md what time does the glass demonstration start",
+          "1:55 PM"
+        ],
+        [
+          "what time will it finish",
+          "2:45 PM"
+        ],
+        [
+          "and what would that be in 24 hour time",
+          "14:45"
+        ]
+      ]
+    ]
+  ]
+]

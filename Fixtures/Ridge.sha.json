@@ -1,0 +1,46 @@
+[
+  {
+    "path": "Agenda.txt",
+    "sha256": "bb56a75dcc0a516a385e7ded100f69e37c7c1cf1273f6735cdef2dabc896ec87"
+  },
+  {
+    "path": "Announcement.md",
+    "sha256": "9f8d3c8f69a341ebf6d12c56a86106ebb299e9ec95d27e8940dbca2c2b0e907d"
+  },
+  {
+    "path": "Apple.pdf",
+    "sha256": "7c051a3937ae3512b0dad5f34fb1994ebeff643c1c05d3e653921c9d851fd8e5"
+  },
+  {
+    "path": "April.csv",
+    "sha256": "0b8ca7185bcb23949eda3681fff91457684551a906201c1e0ae8655744b7f583"
+  },
+  {
+    "path": "Dune.txt",
+    "sha256": "b97f320f40d48b68fc2889182610bd0ee99660c63b83b0c5bef37c7dadae111a"
+  },
+  {
+    "path": "Leaflet.html",
+    "sha256": "5475fc58cd7067eb41ae050f45d99d50c43bfcdaa75eccb9404191dd60de960c"
+  },
+  {
+    "path": "Loans.csv",
+    "sha256": "891b8c2b7eb578bef59209b5e2b9aad3012ebe4fc9a702640fd47f5fcb1a78b8"
+  },
+  {
+    "path": "May.csv",
+    "sha256": "8fc3108b5354f988862a87368b96fb003e84b7c0bdfd53630c772e92e428358e"
+  },
+  {
+    "path": "Receipt.png",
+    "sha256": "bfaad976c745922f5c446267d624fe9f2f4ba5ab718ed7ed0345d0ae8db8f6e3"
+  },
+  {
+    "path": "Share.pdf",
+    "sha256": "892283a8cc676de16fffbe9e877fe0952e5a74512c354f91d6a860d12cbf13c6"
+  },
+  {
+    "path": "Worklog.txt",
+    "sha256": "0ecbb3d398178b6c22a87b0e9c1e9d9cf62984b1da5d53df66ad3bd38e7bc313"
+  }
+]

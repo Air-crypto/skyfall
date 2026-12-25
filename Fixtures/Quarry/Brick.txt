@@ -1,0 +1,7 @@
+Brick Hall stage hire
+Reservation: TXC-672
+Hire: $350
+Setup: $76
+Grand total: $426
+Capacity: 105 people
+Available from: 1:40 PM

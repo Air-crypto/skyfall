@@ -1,0 +1,38 @@
+[
+  {
+    "path": "April.tsv",
+    "sha256": "70b6961b910939bf66fe5d3cd952890fc476bfbd5945a797f3939d2bca2aeb41"
+  },
+  {
+    "path": "Cabin.pdf",
+    "sha256": "28f7804727681f822bef5abf42a2697e4e2928002c2627447cfdbe1d8416612c"
+  },
+  {
+    "path": "Dispatch.md",
+    "sha256": "1b2dc61d37cf8a1b5a0cb14815aa2c4b9842d5c32f39cd5de0a435f5c9b0a59f"
+  },
+  {
+    "path": "Gallery.png",
+    "sha256": "a93d899e6f05defa820db794069ca1fee71e605926a1d6637a515962591cf3c5"
+  },
+  {
+    "path": "Handbook.txt",
+    "sha256": "a23ac3916c4dfe76583eb424e74ed17b856765de7ab0db0b66db486dc6d465c5"
+  },
+  {
+    "path": "March.csv",
+    "sha256": "d1b48f23112795c474da1eec013d159f86afb71236882608f59aad837ad8e250"
+  },
+  {
+    "path": "Shifts.csv",
+    "sha256": "5032fe7393c3718b01ddd03b5f40b44765ba7f4d627ec7d5efff21330dde98cb"
+  },
+  {
+    "path": "Van.txt",
+    "sha256": "7f9669c30d9b8a539594149ac05ba33ad6cca08ccc9722bd11e00ede0710fb3c"
+  },
+  {
+    "path": "Workshop.html",
+    "sha256": "87335a6aa3a9903a13cadf24a2bc06d19a6ad2f33c823be1842ab705a90e182f"
+  }
+]

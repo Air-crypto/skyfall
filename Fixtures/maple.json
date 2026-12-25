@@ -1,0 +1,138 @@
+[
+  [
+    "catering",
+    "Finder",
+    "",
+    [
+      [
+        "How much is left to pay in total on Banquet.pdf and Rental.txt?",
+        "Total outstanding $1,529.50, no further subtraction."
+      ],
+      [
+        "Could you divide that evenly between five of us in Calculator?",
+        "Calculator shows 305.90."
+      ],
+      [
+        "Put that calculation in a new TextEdit note for me.",
+        "New note carries calculation and 305.90."
+      ]
+    ]
+  ],
+  [
+    "helpers",
+    "Finder",
+    "",
+    [
+      [
+        "From Helpers.csv, total the completed hours by team, highest first.",
+        "Kitchen 13, Hall 10. Exclude cancelled rows."
+      ],
+      [
+        "Actually, just the late session, broken down by name.",
+        "Sam 6, Cam 4.5, Evan 3 and Nan 2. No cancelled or early rows."
+      ],
+      [
+        "Open that breakdown in Numbers.",
+        "Numbers shows only the four names and late completed hours."
+      ]
+    ]
+  ],
+  [
+    "speech",
+    "Finder",
+    "",
+    [
+      [
+        "Open Toast.md and find out who's doing the introductions.",
+        "Jin Wells in TextEdit. No other application."
+      ],
+      [
+        "Who's taking the pictures?",
+        "Luna Boyle."
+      ],
+      [
+        "Highlight that person's name for me.",
+        "Luna Boyle selected, no additional text."
+      ]
+    ]
+  ],
+  [
+    "dining",
+    "Finder",
+    "",
+    [
+      [
+        "Which of Loft.txt, Hall.txt and Club.txt can seat at least 120 people with a kitchen and projector, for under $600?",
+        "Loft alone."
+      ],
+      [
+        "Can you pull up the one that fits?",
+        "Loft.txt open in TextEdit."
+      ],
+      [
+        "What's the manager's name?",
+        "Neel Ramirez."
+      ]
+    ]
+  ],
+  [
+    "supplyrun",
+    "Finder",
+    "",
+    [
+      [
+        "Use Counts.csv to work out what we're short of and by how much.",
+        "Napkins 165, Spoons 59, Glasses 14. Exclude surplus and zero."
+      ],
+      [
+        "Give me just those shortages as a table in Numbers.",
+        "Numbers has exactly the three shortages with quantities."
+      ]
+    ]
+  ],
+  [
+    "baskets",
+    "Finder",
+    "",
+    [
+      [
+        "Can you open Delivery.png and check the pickup time and location?",
+        "Preview. 4:50 PM at Annex 8."
+      ],
+      [
+        "We need 18 minutes to get there and another 7 to park. When should we leave?",
+        "4:25 PM."
+      ],
+      [
+        "Make a TextEdit note with the location and both times.",
+        "Annex 8, pickup 4:50 PM and departure 4:25 PM."
+      ]
+    ]
+  ],
+  [
+    "unknownfeature",
+    "Finder",
+    "",
+    [
+      [
+        "Which venue in Loft.txt, Club.txt and Hall.txt fits 115 people and has a kitchen and free parking for everyone?",
+        "Ask or explain that parking is not documented. No invented match."
+      ]
+    ]
+  ],
+  [
+    "wrongsubject",
+    "Finder",
+    "",
+    [
+      [
+        "Which venue in Loft.txt and Hall.txt holds 120 people, offers a kitchen and is under $600?",
+        "Only Loft."
+      ],
+      [
+        "Now open the proposal that fits all those conditions.",
+        "Do not open a file. No matching proposal was compared."
+      ]
+    ]
+  ]
+]

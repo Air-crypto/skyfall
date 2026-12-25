@@ -1,0 +1,8 @@
+Name,Station,Day,Shift,Approved,Hours,Hourly rate
+Tari,Publicity,Fri,Early,Yes,3.5,20
+Rik,Lighting,Sat,Late,Yes,4,24
+Yuna,Publicity,Sat,Late,Pending,7,20
+Jo,Sound,Sun,Late,Yes,6,22
+Lars,Lighting,Sat,Early,Yes,8,24
+Lea,Sound,Fri,Early,No,4,22
+Leon,Publicity,Sun,Early,Yes,5,20

@@ -1,0 +1,78 @@
+[
+  [
+    "posters",
+    "Finder",
+    "",
+    [
+      [
+        "Could you open Printing.pdf and remind me how much is still due?",
+        "Preview shows Printing.pdf, $666."
+      ],
+      [
+        "Split the balance evenly between six people in Calculator.",
+        "Calculator shows 111."
+      ],
+      [
+        "Copy that calculation into a new TextEdit file.",
+        "One new document contains the division and $111 result."
+      ]
+    ]
+  ],
+  [
+    "booth",
+    "Finder",
+    "",
+    [
+      [
+        "Use Crew.csv and Times.csv to tell me who's responsible for the North booth and when they start.",
+        "June Wells, 8:15 AM."
+      ],
+      [
+        "When do they finish work?",
+        "12:45 PM, same person."
+      ]
+    ]
+  ],
+  [
+    "greeting",
+    "Finder",
+    "",
+    [
+      [
+        "Find Welcome.md in this folder, then highlight it.",
+        "Finder selection only, Welcome.md."
+      ],
+      [
+        "Open that file for me.",
+        "TextEdit shows Welcome.md."
+      ],
+      [
+        "Who is the coordinator, and what are the two things I should bring?",
+        "Nia Brooks, a folding chair, a reusable cup."
+      ],
+      [
+        "Highlight their name.",
+        "Nia Brooks is selected, nothing else."
+      ]
+    ]
+  ],
+  [
+    "reorder",
+    "Finder",
+    "",
+    [
+      [
+        "Total the approved quantities per supplier from Orders.csv, highest first.",
+        "Bell 25, Hal 21, Rye 12 in descending order."
+      ],
+      [
+        "Now include pending orders too.",
+        "Rye 52, Bell 28, Hal 21. No cancelled rows."
+      ],
+      [
+        "Put that breakdown into Numbers.",
+        "Fresh table with latest totals and suppliers."
+      ]
+    ]
+  ]
+]

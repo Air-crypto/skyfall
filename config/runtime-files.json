@@ -1,0 +1,90 @@
+[
+  {
+    "path": "Frameworks/libLiteRtDispatch_AppleCoreAI.dylib",
+    "sha256": "254a0c2c493f0d46816fb638eed118e9abb615a3ea118b6603cc6eedd2a037ac"
+  },
+  {
+    "path": "Frameworks/liblitert-lm.dylib",
+    "sha256": "27019a9aae6a5d1ae0fcdaadd8e06c2fb247d2c0de1e0d7a040d8e4e87db1abc"
+  },
+  {
+    "path": "Frameworks/libonnxruntime.dylib",
+    "sha256": "4b25366869fc0a3bfb61a152dc86d21ca43f11333fdd37253ebbe008310de852"
+  },
+  {
+    "path": "Frameworks/libsherpa-onnx-c-api.dylib",
+    "sha256": "316f2d152847a24ad758c101893223c9ad374d45ce8297be90913f0171f89af2"
+  },
+  {
+    "path": "Resources/AppIcon.icns",
+    "sha256": "d6d3bd2bc254f7ccb0d17b9afce4486f23a923779839080cb3f141a70c5ddda1"
+  },
+  {
+    "path": "Resources/en.lproj/InfoPlist.strings",
+    "sha256": "ad1a3ec60de7fa5db56f0b8adbb51b3408c7b87e358db3e51777b949dc85ba62"
+  },
+  {
+    "path": "Resources/keymap.json",
+    "sha256": "e6061e59d5e224900df413ec6a891f7fdc61488b14dc7e74a5746a72fb77bfb4"
+  },
+  {
+    "path": "Resources/models.lock",
+    "sha256": "88de26395f7d979c886b9e4627b566ebecbac1087944076cb7b37d2fba5abead"
+  },
+  {
+    "path": "Resources/skyfall_SkyfallL10n.bundle/Contents/Info.plist",
+    "sha256": "fdcd931cbbb28db7a298108f35a3b133930714ad9a5baea502a9d0303a8281e5"
+  },
+  {
+    "path": "Resources/skyfall_SkyfallL10n.bundle/Contents/Resources/en.lproj/App.strings",
+    "sha256": "dab5b6b724396a097a99fc9af5b8f3234c2fabc35b3396b30c9401a1c49a184a"
+  },
+  {
+    "path": "Resources/skyfall_SkyfallL10n.bundle/Contents/Resources/en.lproj/Common.strings",
+    "sha256": "f6c3f6f048c9f57cacbee6088af5906abb39e3540a9dbb9cc5aa7ba48aa45960"
+  },
+  {
+    "path": "Resources/skyfall_SkyfallL10n.bundle/Contents/Resources/en.lproj/Onboarding.strings",
+    "sha256": "96014f31aa83b36161a46dce7582cd59e50e68038f6230c114f8737c7fcf542b"
+  },
+  {
+    "path": "Resources/skyfall_SkyfallL10n.bundle/Contents/Resources/en.lproj/Session.strings",
+    "sha256": "d909417275a5dff780ad890f80e0ead13a3fc06356d33f12391c6f830a40566a"
+  },
+  {
+    "path": "Resources/skyfall_SkyfallL10n.bundle/Contents/Resources/en.lproj/Settings.strings",
+    "sha256": "6b24ec3b2b3695ddeb2b9ad9769971e3fa2b59bed4263e2a712ffc99b2251a4c"
+  },
+  {
+    "path": "Resources/skyfall_SkyfallL10n.bundle/Contents/Resources/zh-Hans.lproj/App.strings",
+    "sha256": "0df10b87474761f7e484cb08e553634696e6da330ccd00c7df729a1ada450180"
+  },
+  {
+    "path": "Resources/skyfall_SkyfallL10n.bundle/Contents/Resources/zh-Hans.lproj/Common.strings",
+    "sha256": "4b9f2638c8305fe8592dfd50f11d94330964f5e2c017df451f1df38ef6973ad8"
+  },
+  {
+    "path": "Resources/skyfall_SkyfallL10n.bundle/Contents/Resources/zh-Hans.lproj/Onboarding.strings",
+    "sha256": "a850316718d51f38252c66da11b8016c01cd3d5fa619cfa0ce199629b2417439"
+  },
+  {
+    "path": "Resources/skyfall_SkyfallL10n.bundle/Contents/Resources/zh-Hans.lproj/Session.strings",
+    "sha256": "5b2673430d38d1f8f08de5501950b98023e2b3b3834acf16bfba7aaae9884e74"
+  },
+  {
+    "path": "Resources/skyfall_SkyfallL10n.bundle/Contents/Resources/zh-Hans.lproj/Settings.strings",
+    "sha256": "4cca734790d1f2446da59c3bd99f59e763787f31ecd5879679d8998053956449"
+  },
+  {
+    "path": "Resources/skyfall_SkyfallOnboarding.bundle/Contents/Info.plist",
+    "sha256": "013ad6da372ebd0a8fbe13bc3a3747dfa4e2652db581b42a319de1c0b346bb20"
+  },
+  {
+    "path": "Resources/skyfall_SkyfallOnboarding.bundle/Contents/Resources/app_icon_mark.png",
+    "sha256": "0e8e9646eb97b5f0f11df7159b393fa01b871f119c1d9b2b7e540f80da283346"
+  },
+  {
+    "path": "Resources/zh-Hans.lproj/InfoPlist.strings",
+    "sha256": "0c76447ed70a992fda12008ee4d1cdb692124a9bd39040d2c8c4fefc42519fdb"
+  }
+]

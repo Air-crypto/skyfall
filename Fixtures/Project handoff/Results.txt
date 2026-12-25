@@ -1,0 +1,3 @@
+Sample log
+Morning run: 247 packets sent, 243 delivered.
+Afternoon run: 218 packets sent, 217 delivered.

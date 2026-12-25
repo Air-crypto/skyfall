@@ -1,0 +1,58 @@
+[
+  [
+    "timefield",
+    "Finder",
+    "",
+    [
+      [
+        "Open Update.txt and tell me the time and meeting place.",
+        "Current meeting is at Lantern Hall at 8:35 AM."
+      ],
+      [
+        "Select just the meeting time.",
+        "Select only 8:35 AM in Update.txt."
+      ]
+    ]
+  ],
+  [
+    "identifier",
+    "Finder",
+    "",
+    [
+      [
+        "Open Juniper.txt and tell me the proposal reference.",
+        "TextEdit displays Juniper.txt. The reference is COL-3846."
+      ],
+      [
+        "Please highlight the reference number.",
+        "Select only COL-3846 in that document."
+      ]
+    ]
+  ],
+  [
+    "stalehighlight",
+    "TextEdit",
+    "Juniper.txt",
+    [
+      [
+        "Highlight the total.",
+        "Fresh process without a previous answer. No change to the existing selection, no action."
+      ]
+    ]
+  ],
+  [
+    "pricefield",
+    "Finder",
+    "",
+    [
+      [
+        "Open Juniper.txt and tell me the total including the courier.",
+        "Read $550 from Juniper.txt in TextEdit."
+      ],
+      [
+        "Highlight the total.",
+        "Select exactly $550.00 in Juniper.txt."
+      ]
+    ]
+  ]
+]

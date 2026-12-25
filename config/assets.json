@@ -1,0 +1,17 @@
+{
+  "3dspeaker_speech_eres2net_sv_en_voxceleb_16k.onnx": "c4947caf150b8502fdd75bbe4089b971ab1ec42e90ee3ba547faca2cde44d9ee",
+  "fangjun-sr-1.wav": "33c24061180224d2350143ee19e3af031446995c676bd25996325d34bb20a4d5",
+  "fangjun-sr-2.wav": "c9209ff0cc83cb3c30b3efb376cec6df93f33ceb0f3c1a8eb28fced7a8d08409",
+  "fangjun-sr-3.wav": "5a5f2fc98cb95cde4e457c31349dcbd5cf7ec2567528aac11487aa3884795bd8",
+  "fangjun-test-sr-1.wav": "9175e523081bf6a630ce72a55b05f92148eaafaf58cbbbe743686cd81c50848e",
+  "fangjun-test-sr-2.wav": "c55912144a28817a67d5eac806e5952ffcd29b82db3925f46d33df4c5f038907",
+  "leijun-sr-1.wav": "160a3d9bf5dd5038da8191b4430e1f3f751461613ae9489401b6b35a61b488ad",
+  "leijun-sr-2.wav": "37a759c036f2520d143708dfe46d45901b38a0a6e621b52d6f1aef2c000d7fe0",
+  "leijun-test-sr-1.wav": "36cda04ee4d10e38095de73b77c99e8e7c54347232967a9cde4cf54f7d496bab",
+  "leijun-test-sr-2.wav": "84b85e7413b5348303a95bd78813e4d669b4dc70fa5a99990b9860ca6fda91e8",
+  "leijun-test-sr-3.wav": "ef026f55e457780fc066b0f5d22d944e102690b2d77c7c0536e8d84f55a034a8",
+  "liudehua-sr-1.wav": "f39ebb7357d537009a9b7e59a6c9c0199f2204fcffb3c2d9d829a6961813eca1",
+  "liudehua-sr-2.wav": "0f0afddb99d381a23c899f464864f692dc21190cebbd4edf4ff695e10a107c9c",
+  "liudehua-test-sr-1.wav": "a855706ad8e8253e341e3f65892c66d7dfb4bdc83675bcf38b863f2f8d167553",
+  "liudehua-test-sr-2.wav": "2c9ba09e7fe9deca8bea0b67776c39665cad3a1036e7a8d3407d1e45e2ede23a"
+}

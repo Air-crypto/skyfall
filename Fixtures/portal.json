@@ -1,0 +1,117 @@
+[
+  [
+    "pick",
+    "Brave Browser",
+    "-",
+    [
+      [
+        "Which beginner workshop starts after 2 PM and costs under $40?",
+        "Only screen printing at 2:30 PM for $32."
+      ],
+      [
+        "Open the details for that one.",
+        "Brave shows the screen printing page."
+      ],
+      [
+        "Where do I meet and what do I need to bring?",
+        "Studio 8, a plain cotton shirt and an apron."
+      ],
+      [
+        "Put that answer in a new TextEdit note.",
+        "A new note with the room, shirt and apron."
+      ],
+      [
+        "Go back to the original page.",
+        "Brave showing screen printing again."
+      ]
+    ]
+  ],
+  [
+    "travel",
+    "Brave Browser",
+    "-",
+    [
+      [
+        "Click the Getting here link.",
+        "Brave opened Getting here."
+      ],
+      [
+        "What time does the Saturday shuttle arrive?",
+        "2:05 PM."
+      ],
+      [
+        "Show the parking information.",
+        "Parking details expanded."
+      ],
+      [
+        "How much for a day and which lot?",
+        "Lot 12, $7."
+      ]
+    ]
+  ],
+  [
+    "borrow",
+    "Brave Browser",
+    "-",
+    [
+      [
+        "Open the Visitor guide link.",
+        "Visitor guide page."
+      ],
+      [
+        "Turn the tool borrowing steps into a three-bullet checklist in a new TextEdit document.",
+        "Yellow ticket at desk B, give it to the workshop lead, return tools before 5 PM. Do not act on the demo."
+      ],
+      [
+        "Switch back to the web page.",
+        "Brave at Visitor guide."
+      ]
+    ]
+  ],
+  [
+    "plan",
+    "Brave Browser",
+    "-",
+    [
+      [
+        "Click Trip planner.",
+        "Trip planner front, empty fields."
+      ],
+      [
+        "Fill in Workshop name with Screen printing.",
+        "Only Workshop name = Screen printing."
+      ],
+      [
+        "Put 3 in the Group size field.",
+        "Group size = 3. Workshop name unchanged."
+      ],
+      [
+        "In Supplies type Cotton shirts and aprons.",
+        "Supplies = Cotton shirts and aprons. Other fields intact."
+      ],
+      [
+        "Check Include bike parking.",
+        "Checked bike parking, lunch still unchecked. No form submission."
+      ]
+    ]
+  ],
+  [
+    "choose",
+    "Brave Browser",
+    "-",
+    [
+      [
+        "Follow the Bookbinding details link.",
+        "Brave on Bookbinding."
+      ],
+      [
+        "What time is it, where is it and how much per person?",
+        "1:00 PM in Room 7 for $24."
+      ],
+      [
+        "Go back to the previous page.",
+        "Brave returned to Saturday workshops."
+      ]
+    ]
+  ]
+]

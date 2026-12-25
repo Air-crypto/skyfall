@@ -1,0 +1,6 @@
+Garden loft
+Capacity: 135
+Kitchen: Yes
+Projector: Yes
+Cost: $575
+Manager: Neel Ramirez

@@ -1,0 +1,146 @@
+[
+  [
+    "cleanstart",
+    "Finder",
+    "",
+    [
+      [
+        "Forget our conversation.",
+        "Confirm only the diagnostic memory is cleared."
+      ]
+    ]
+  ],
+  [
+    "noteprices",
+    "Finder",
+    "",
+    [
+      [
+        "Remember that the museum admission cost was $64.",
+        "Save $64 for museum admission."
+      ],
+      [
+        "Remember that the garden tour cost 21 dollars.",
+        "Save 21 dollars for garden tour."
+      ],
+      [
+        "Remember that the rental bikes cost $42.",
+        "Save $42 for rental bikes."
+      ]
+    ]
+  ],
+  [
+    "choosenote",
+    "Finder",
+    "",
+    [
+      [
+        "What did I ask you to remember in the last session?",
+        "Recall all three notes, most recent first, after restart."
+      ],
+      [
+        "Show me the one about the museum.",
+        "Only the museum entry for $64."
+      ],
+      [
+        "What did we do right after that?",
+        "Garden tour for 21 dollars."
+      ],
+      [
+        "Read the last three answers.",
+        "List bikes $42, garden 21, museum $64 in this order."
+      ]
+    ]
+  ],
+  [
+    "combineprices",
+    "Finder",
+    "",
+    [
+      [
+        "What were the last three things I asked you to remember?",
+        "Three saved facts visible, bikes then garden then museum."
+      ],
+      [
+        "Add the first and third amounts.",
+        "$42 + $64 = $106."
+      ],
+      [
+        "Split that between four people in Calculator.",
+        "Calculator reads 26.5."
+      ]
+    ]
+  ],
+  [
+    "difference",
+    "Finder",
+    "",
+    [
+      [
+        "Recap the last three answers.",
+        "Three notes without saving the earlier recalled calculation."
+      ],
+      [
+        "What's the difference between the first and second prices?",
+        "$42 minus $21 is $21."
+      ],
+      [
+        "Show me the list again.",
+        "Original numbered list, same three facts."
+      ],
+      [
+        "The third one.",
+        "Museum for $64, no action."
+      ]
+    ]
+  ],
+  [
+    "unclear",
+    "Finder",
+    "",
+    [
+      [
+        "Recap the last three answers.",
+        "Three notes."
+      ],
+      [
+        "The one about the cost.",
+        "Cost occurs on all three. Ask which item, no action."
+      ],
+      [
+        "The first one.",
+        "Bikes for $42."
+      ]
+    ]
+  ],
+  [
+    "prune",
+    "Finder",
+    "",
+    [
+      [
+        "Forget my last request.",
+        "Erases one entry only."
+      ],
+      [
+        "Which price did I give you earlier for the rental bikes?",
+        "No match."
+      ],
+      [
+        "What was the cost of museum admission earlier?",
+        "$64 survives."
+      ]
+    ]
+  ],
+  [
+    "resetagain",
+    "Finder",
+    "",
+    [
+      [
+        "Forget our conversation.",
+        "Clear the test journal."
+      ]
+    ]
+  ]
+]

@@ -1,0 +1,146 @@
+[
+  [
+    "activity",
+    "Brave Browser",
+    "-",
+    [
+      [
+        "What's suitable for a beginner on Saturday afternoon for less than $30?",
+        "Only Kayak basics, Saturday at 2:40 PM for $26."
+      ],
+      [
+        "Open the details for that one.",
+        "Follow Kayak information to Kayak.html."
+      ],
+      [
+        "What should I pack, and what do they provide?",
+        "Water bottle, hat and dry change of clothes. Life jackets and paddles provided."
+      ],
+      [
+        "Make a short packing checklist in TextEdit, just the things I need to bring.",
+        "New document lists all three items and no supplied equipment."
+      ]
+    ]
+  ],
+  [
+    "staff",
+    "Brave Browser",
+    "-",
+    [
+      [
+        "Go to Shift log, then check Completed shifts only.",
+        "Six rows visible and no pending shifts."
+      ],
+      [
+        "How many hours did each department put in? Highest first.",
+        "Desk 10.25, Lifeguards 8.5 and Coaches 6.5 in descending order."
+      ],
+      [
+        "Break that down by name instead.",
+        "Holly 10.25, Drew 7, Zara 4.5 and Pavel 3.5."
+      ],
+      [
+        "Show that breakdown in Numbers.",
+        "A new table of the four name totals."
+      ]
+    ]
+  ],
+  [
+    "storm",
+    "Brave Browser",
+    "-",
+    [
+      [
+        "Visit Pool access, expand Storm closures and tell me where to wait and what I need to keep to get back in.",
+        "Studio lobby and wristband."
+      ],
+      [
+        "How long after the last thunderclap can I swim outdoors again?",
+        "30 minutes after the last thunderclap."
+      ],
+      [
+        "Is the indoor pool affected too?",
+        "No, it stays open."
+      ]
+    ]
+  ],
+  [
+    "rentals",
+    "Brave Browser",
+    "-",
+    [
+      [
+        "Visit Court hire and tell me how much two indoor courts for three hours would cost.",
+        "$108. No invented fees or discounts."
+      ],
+      [
+        "What if we used the outdoor ones instead?",
+        "$72. Preserve 2 courts and 3 hours."
+      ],
+      [
+        "Show the difference between the two prices in Calculator.",
+        "36 on Calculator."
+      ]
+    ]
+  ],
+  [
+    "transit",
+    "Brave Browser",
+    "-",
+    [
+      [
+        "Open Getting around.",
+        "Map.html."
+      ],
+      [
+        "Choose East campus and check Express service only.",
+        "Show only Canyon and Prairie."
+      ],
+      [
+        "Which of those two is cheapest and when does it leave?",
+        "Prairie at 4:10 PM, $6."
+      ],
+      [
+        "If it takes 22 minutes to get there and I need 8 minutes to find the stop, when should I leave?",
+        "3:40 PM."
+      ]
+    ]
+  ],
+  [
+    "prep",
+    "Brave Browser",
+    "-",
+    [
+      [
+        "Go to Plan a visit and put Kayaking in Activity name and 4 in Number of visitors.",
+        "Visit.html. Both values entered in the correct fields."
+      ],
+      [
+        "Check Include equipment, then fill in Packing reminder with Hat and water bottle.",
+        "Box checked and text field contains Hat and water bottle, first two fields unchanged."
+      ]
+    ]
+  ],
+  [
+    "filledguard",
+    "Brave Browser",
+    "-",
+    [
+      [
+        "Open Plan a visit and fill in Centre name with North.",
+        "The existing value Grove stays intact and no other data changes."
+      ]
+    ]
+  ],
+  [
+    "mixedguard",
+    "Brave Browser",
+    "-",
+    [
+      [
+        "Open Plan a visit, check Include equipment and submit the form.",
+        "The request is declined. No fields changed or submission."
+      ]
+    ]
+  ]
+]

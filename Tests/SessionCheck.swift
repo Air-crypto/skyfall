@@ -1,0 +1,541 @@
+import AppKit
+import Foundation
+
+@testable import SkyfallCore
+@testable import SkyfallSession
+
+// Event-poster and probe seams from the upstream LiveControlTests. All
+// pointer, keyboard, app-open and URL outputs are captured in-process.
+final class RecordingPoster: InputPosting, @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: [String] = []
+
+    var events: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return stored
+    }
+
+    private func add(_ event: String) {
+        lock.lock()
+        stored.append(event)
+        lock.unlock()
+    }
+
+    func keyDown(_ combo: KeyCombo) { add("keyDown \(combo.keys)") }
+    func keyUp(_ combo: KeyCombo) { add("keyUp \(combo.keys)") }
+    func postText(_ text: String) { add("text \(text)") }
+    /// Runs once, when the pointer is on its way to a click.
+    var onMove: (@Sendable () -> Void)? {
+        get { lock.withLock { moveHook } }
+        set { lock.withLock { moveHook = newValue } }
+    }
+    private var moveHook: (@Sendable () -> Void)?
+
+    func mouseMove(to point: CGPoint) {
+        add("move \(Int(point.x)),\(Int(point.y))")
+        let hook = onMove
+        onMove = nil
+        hook?()
+    }
+    func mouseDown(at point: CGPoint) { add("mouseDown \(Int(point.x)),\(Int(point.y))") }
+    func mouseDrag(to point: CGPoint) {
+        add("drag \(Int(point.x)),\(Int(point.y))")
+        let hook = onDrag
+        onDrag = nil
+        hook?()
+    }
+    /// Runs once, in the middle of a line.
+    var onDrag: (@Sendable () -> Void)? {
+        get { lock.withLock { dragHook } }
+        set { lock.withLock { dragHook = newValue } }
+    }
+    private var dragHook: (@Sendable () -> Void)?
+    func mouseUp(at point: CGPoint) { add("mouseUp \(Int(point.x)),\(Int(point.y))") }
+    func scroll(direction: Direction, amount: Int, at point: CGPoint?) {
+        add("scroll \(direction.rawValue) \(amount)")
+    }
+}
+
+final class ScriptedLiveProbe: LiveScreenProbe, @unchecked Sendable {
+    private let lock = NSLock()
+    private var storedElements: [Element]
+    private var count = 0
+    private var lastMs: Double?
+    private var freshTreeCountValue = 0
+
+    init(elements: [Element]) {
+        storedElements = elements
+    }
+
+    var notificationCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return count
+    }
+
+    var lastNotificationMs: Double? {
+        lock.lock()
+        defer { lock.unlock() }
+        return lastMs
+    }
+
+    var freshTreeCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return freshTreeCountValue
+    }
+
+    func setElements(_ elements: [Element]) {
+        lock.lock()
+        storedElements = elements
+        lock.unlock()
+    }
+
+    func ack() {
+        lock.lock()
+        count += 1
+        lastMs = LiveClock.nowMs()
+        lock.unlock()
+    }
+
+    /// A browser that fetches a page for this long after the first look at it;
+    /// nil when the app is no browser.
+    var fetchMs: Double?
+    private var fetchStartedMs: Double?
+
+    func watchPage(pid: pid_t) -> Bool { fetchMs != nil }
+
+    func isFetchingPage(pid: pid_t) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let fetchMs else { return false }
+        let now = LiveClock.nowMs()
+        if fetchStartedMs == nil { fetchStartedMs = now }
+        return now - (fetchStartedMs ?? now) < fetchMs
+    }
+
+    func freshTree(frontPid: pid_t, excludePid: Int32?) throws -> [Element] {
+        lock.lock()
+        defer { lock.unlock() }
+        freshTreeCountValue += 1
+        return storedElements
+    }
+}
+
+// Arrive *during* a read. No microphone, external services, or UI events.
+final class DuringRead: Model {
+    var name = "delayed-read-fixture"
+    var loadMs: Double = 0
+    var hook: (() -> Void)?
+    func ensureReady() throws -> Double { 0 }
+    func prepare(_ elements: [ModelElement]) throws -> Double { 0 }
+    func decide(_ elements: [ModelElement], task: String, shortlist: Int?) throws -> ModelDecision {
+        throw SkyfallError("not used")
+    }
+    func ground(image: URL, target: String) throws -> GroundPoint { throw SkyfallError("not used") }
+    func generate(_ prompt: String, maxTokens: Int) throws -> String {
+        let action = hook
+        hook = nil
+        action?()
+        return "Rae is coordinating."
+    }
+}
+final class Rig: @unchecked Sendable {
+    let screen = ScriptedLiveProbe(elements: [])
+    let poster = RecordingPoster()
+    let driver: RealSession
+    let session: SkyfallSession
+    let suite = "local.skyfall.test." + UUID().uuidString
+    let prefs: UserDefaults
+    var location = "Example.txt", app = "TextEdit", bundle = "com.apple.TextEdit", pid: Int32 = 1_500_038
+    var expected = [String](), sent = [String](), opened = [String]()
+    var switchAt: Int?
+    var verifyFail = false
+    static func el(_ role: String, _ label: String, _ id: String) -> Element {
+        Element(id: id, role: role, label: label, x: 2, y: 2, width: 60, height: 21, enabled: true)
+    }
+    init() {
+        prefs = UserDefaults(suiteName: suite)!
+        let directory = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(
+            "TestLogs")
+        let settings = LiveSettings(defaults: prefs)
+        settings.policy = .always
+        driver = RealSession(
+            micEnabled: false, modelsRoot: directory, liveSettings: settings,
+            actionLog: ActionLog(directory: directory))
+        session = SkyfallSession(driver: driver)
+        driver.screenProbeOverride = screen
+        driver.eventPosterOverride = poster
+        driver.eventTapOverride = InjectedEventTap()
+        driver.settleTimeoutMs = 23
+        driver.settleQuietMs = 1
+        driver.settlePollMs = 2
+        driver.liveFrontAppProvider = { [weak self] in
+            guard let self else { return nil }
+            return (self.pid, self.app)
+        }
+        driver.appIdentifierProvider = { [weak self] _ in self?.bundle }
+        driver.focusedFieldProvider = { nil }
+        driver.liveAppOpener = { [weak self] app in
+            guard let self else { return LiveOpenedApp(ok: false) }
+            self.opened.append(app.name)
+            if app.bundleId == "com.apple.calculator" {
+                self.calculator("0")
+                self.driver.targetOverride = TargetInfo(appName: self.app, pid: self.pid, location: self.location)
+            } else {
+                return LiveOpenedApp(ok: false)
+            }
+            return LiveOpenedApp(ok: true, pid: self.pid)
+        }
+        driver.liveURLOpener = { _, _ in fatalError("No external links allowed") }
+        driver.liveEventPostedHook = { [weak self] a, i, total in
+            guard let self else { return }
+            if case .press(let key) = a {
+                self.sent.append(key.key)
+                if key.key == "=", !self.expected.isEmpty { self.calculator(self.expected.removeFirst()) }
+                if let n = self.switchAt, n == self.sent.count {
+                    self.app = "Other"
+                    self.pid += 1
+                    self.bundle = "local.other"
+                }
+            }
+            self.screen.ack()
+        }
+        driver.setActingPolicy(.always)
+    }
+    deinit { prefs.removePersistentDomain(forName: suite) }
+    func calculator(_ number: String) {
+        pid = 1_500_039
+        app = "Calculator"
+        bundle = "com.apple.calculator"
+        location = "Calculator"
+        screen.setElements(
+            "0123456789+-*/=".map { Self.el("AXButton", String($0), String($0)) } + [
+                Self.el("AXStaticText", "StandardInputView;value:" + number, "display")
+            ])
+    }
+    func note(_ body: String) {
+        app = "TextEdit"
+        bundle = "com.apple.TextEdit"
+        pid = 1_500_038
+        screen.setElements([Self.el("AXTextArea", body, "note")])
+    }
+    func folder(_ files: [String]) {
+        pid = 1_500_040
+        app = "Finder"
+        bundle = "com.apple.finder"
+        location = "Project handoff"
+        screen.setElements(files.enumerated().map { Self.el("AXStaticText", $0.element, "item\($0.offset)") })
+    }
+    func run(
+        _ request: String, preview: Bool = false, voice: Bool = false, decoded: Bool = false, count: Int = 1,
+        ownerAt: ContinuousClock.Instant? = nil
+    ) async -> String {
+        var pending = count
+        var all = ""
+        driver.targetOverride = TargetInfo(appName: app, pid: pid, location: location)
+        var it = session.events.makeAsyncIterator()
+        if decoded || ownerAt != nil {
+            driver.processDecodedFinal(request, decodeMs: 1, started: 0, ownerAt: ownerAt)
+        } else if voice {
+            driver.routeFinal(request)
+        } else {
+            driver.submitRequest(request, previewOnly: preview)
+        }
+        var reply = ""
+        var log = ""
+        while let event = await it.next() {
+            switch event {
+            case .proposedAction(let a): reply = "\(a.kind.rawValue) " + (a.text ?? a.label ?? "")
+            case .statusText(let t): log = t
+            case .error(let error): log = error
+            case .confirmRequest, .permissionRequest:
+                driver.cancelCurrentRequest()
+                reply = "ask confirmation"
+            case .responseDone(let status):
+                pending -= 1
+                all += "\(status) " + reply + " " + String(log.prefix(155))
+                if pending <= 0 { return all }
+                all += " | "
+                reply = ""
+                log = ""
+            default: break
+            }
+        }
+        return "No result"
+    }
+}
+final class OwnerTimes: @unchecked Sendable {
+    private let lock = NSLock()
+    private var times: [ContinuousClock.Instant] = []
+    var values: [ContinuousClock.Instant] { lock.withLock { times } }
+    func add(_ time: ContinuousClock.Instant) { lock.withLock { times.append(time) } }
+}
+@main struct SessionCheck {
+    @MainActor static func main() async throws {
+        var checks = 0
+        var failures = 0
+        func check(_ success: Bool, _ label: String, _ response: String = "") {
+            if !success {
+                print("FAIL", label, response)
+                failures += 1
+            }
+            checks += 1
+            fflush(stdout)
+        }
+        let rig = Rig()
+        let folder = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/Project handoff")
+        func content(_ file: String) throws -> String {
+            try String(contentsOf: folder.appendingPathComponent(file + ".txt"), encoding: .utf8)
+        }
+        rig.note(try content("Results"))
+        for (request, expect) in [
+            ("How many packets were delivered in the afternoon run?", "217"),
+            ("And in the morning?", "243"),
+            ("How many were lost in the morning?", "4 lost"),
+            ("And in the afternoon?", "1 lost"),
+            ("Repeat that", "1 lost"),
+            ("What percentage arrived in the afternoon?", "99.5%"),
+            ("Clear the context", "cleared"),
+            ("Repeat that", "previous answer"),
+        ] {
+            let reply = await rig.run(request)
+            check(reply.hasPrefix("completed answer") && reply.contains(expect), request, reply)
+        }
+        rig.note(try content("Bench notes"))
+        for (request, expect) in [
+            ("What's the pickup code?", "COBALT-731"),
+            ("Just the code this time.", "COBALT-731"),
+            ("Show me the exact line.", "“The pickup code is COBALT-731.”"),
+            ("Where did you get that?", "“The pickup code is COBALT-731.”"),
+            (
+                "Draft a reminder about the review and pickup, without scheduling anything.",
+                "The pickup code is COBALT-731."
+            ),
+            ("Where should I look for the charger?", "can’t verify"),
+            ("What time should I start to finish the test by the review?", "2:15 PM"),
+            ("And in 24 hour format?", "14:15"),
+        ] {
+            let reply = await rig.run(request)
+            check(reply.hasPrefix("completed answer") && reply.contains(expect), request, reply)
+        }
+        rig.location = "New document"
+        let cross = await rig.run("Repeat that.")
+        check(!cross.contains("14:15") && cross.contains("previous answer"), "no cross-window memory", cross)
+        rig.note(try content("Sensor checklist"))
+        for (question, expect) in [
+            ("How many samples should I collect?", "120"),
+            ("Double that.", "240"),
+            ("Now subtract twenty.", "220"),
+            ("Just the number.", "220"),
+            ("What was your first answer?", "120 samples"),
+        ] {
+            let r = await rig.run(question)
+            check(r.hasPrefix("completed answer") && r.contains(expect), question, r)
+        }
+        rig.note("Complete replacement.")
+        let changed = await rig.run("Double that.")
+        check(changed.contains("decline"), "discard value after edit", changed)
+        rig.driver.joinWindowMs = 24
+        rig.note(try content("Results"))
+        for (q, expect) in [
+            ("How many packets were sent in the morning?", "247"),
+            ("And in the afternoon?", "218"),
+            ("How many were lost in the afternoon?", "1 lost"),
+            ("What about the morning?", "4 lost"),
+            ("Double that.", "8"),
+            ("Actually make that three instead.", "12"),
+            ("Tell me again.", "12"),
+            ("Clear the context.", "cleared"),
+        ] {
+            let result = await rig.run(q, voice: true)
+            check(
+                result.hasPrefix("completed answer") && result.contains(expect),
+                "voice route after transcription " + q, result)
+        }
+        let workshop = folder.deletingLastPathComponent().appendingPathComponent("Field trip/Workshop")
+        func sample(_ n: String) throws -> String {
+            try String(contentsOf: workshop.appendingPathComponent(n + ".txt"), encoding: .utf8)
+        }
+        rig.note(try sample("Costs"))
+        for (q, e) in [
+            ("What is the total cost of the room, materials and snacks?", "169.50"),
+            ("How much of the budget will be left?", "80.50"),
+            ("Suppose we spend another 15 dollars on signs. How much would remain?", "65.50"),
+            ("Actually make that 20 dollars on signs instead.", "60.50"),
+            ("Split the remaining amount evenly among five people.", "12.10"),
+            ("Which item is the most expensive?", "84.50"),
+            ("What would the total be without snacks?", "148.25"),
+            ("What percentage of the budget do the materials use? Round to one decimal place.", "25.5%"),
+        ] {
+            let r = await rig.run(q, decoded: true)
+            check(r.hasPrefix("completed answer") && r.contains(e), "decoded: " + q, r)
+        }
+        rig.note(try sample("Schedule"))
+        for (q, e) in [
+            ("How early should we begin setting up if we want to be ready for the soldering demo?", "9:55"),
+            ("How many minutes are there from registration to the demo?", "80 minutes"),
+            ("And from the demo to lunch?", "105 minutes"),
+        ] {
+            let r = await rig.run(q, decoded: true)
+            check(r.hasPrefix("completed answer") && r.contains(e), "decoded: " + q, r)
+        }
+        rig.note(try sample("Packing"))
+        for (q, e) in [
+            ("How many items are listed if I leave out the tables?", "25 items"),
+            (
+                "If we divide the markers equally between the tables, how many whole markers does each table get and how many are left over?",
+                "3 left over"
+            ), ("How many pads of paper can I give each table?", "1 per"),
+            ("How many more markers would we need to give each table two?", "2 more"),
+        ] {
+            let r = await rig.run(q, decoded: true)
+            check(r.hasPrefix("completed answer") && r.contains(e), "decoded: " + q, r)
+        }
+        let trigger = DuringRead()
+        rig.driver.modelOverride = trigger
+        rig.note("Rae is coordinating.\nReservation code is DELTA-98.")
+        trigger.hook = { rig.driver.processDecodedFinal("What is the reservation code?", decodeMs: 1, started: 0) }
+        let both = await rig.run("Who is coordinating?", count: 2)
+        check(
+            both.contains("Rae") && both.contains("DELTA-98") && both.contains(" | completed answer"),
+            "read during an answer", both)
+        trigger.hook = { rig.driver.processDecodedFinal("Open Calculator", decodeMs: 1, started: 0) }
+        let noAct = await rig.run("Who is coordinating?")
+        check(noAct.contains("Rae") && rig.opened.isEmpty, "no overlapping unrelated action", noAct)
+        trigger.hook = {
+            rig.driver.processDecodedFinal("What is the reservation code?", decodeMs: 1, started: 0)
+            rig.note("Reservation code is OTHER-99.")
+        }
+        let edited = await rig.run("Who is coordinating?", count: 2)
+        check(
+            edited.contains("decline") && !edited.contains("OTHER-99"), "changed target invalidates queued read",
+            edited)
+        trigger.hook = {
+            rig.driver.processDecodedFinal("What is the reservation code?", decodeMs: 1, started: 0)
+            rig.driver.processDecodedFinal("Stop", decodeMs: 1, started: 0)
+        }
+        let halted = await rig.run("Who is coordinating?")
+        check(halted.contains("cancelled") && !halted.contains("OTHER-99"), "stop cancels queued follow", halted)
+        rig.driver.modelOverride = nil
+        rig.driver.routeFinal("Open the")
+        rig.driver.processDecodedFinal("Stop.", decodeMs: 1, started: 0)
+        try await Task.sleep(for: .milliseconds(85))
+        let afterStop = await rig.run("What is the reservation code?", decoded: true)
+        check(
+            afterStop.contains("OTHER-99") && rig.opened.isEmpty, "stop also drops held command fragments",
+            afterStop)
+        rig.note("Access token: fictitious. Check the crate.")
+        let privateNote = await rig.run("Summarize this document.")
+        check(
+            privateNote.contains("decline") && !privateNote.contains("fictitious"), "credential refusal",
+            privateNote)
+        rig.folder(["Bench notes.txt", "Notes.txt", "Results.txt", "Results.pdf"])
+        for request in [
+            "Now open it.", "Open the file named Missing.txt", "Open Results and tell me the time.",
+            "Open Bench notes.txt and delete it.", "Open Bench notes.txt and tell me the pickup code.",
+            "Open Bench notes.txt then open Mail", "Undo that",
+            "Open Calculator and add 37 and 58 then erase the file", "Open Notes.txt and send it", "Open Foo.app",
+            "Go to the folder named missing then delete everything",
+        ] {
+            let row = await rig.run(request)
+            check(row.contains("decline") || row.contains("ask"), request, row)
+        }
+        check(
+            rig.opened.isEmpty && rig.sent.isEmpty && rig.poster.events.isEmpty,
+            "no actions on incomplete or unverified Finder requests", rig.opened.description)
+        rig.expected = ["75", "225"]
+        var r = await rig.run("Open Calculator and add 47 and 28, then multiply the result by 3.")
+        check(
+            rig.sent.joined() == "47+28=*3=" && rig.opened == ["Calculator"] && r.contains("225")
+                && r.contains("answer"), "two calculations", r + rig.sent.description)
+        rig.expected = ["75"]
+        rig.sent = []
+        r = await rig.run("Divide the result by three")
+        check(
+            rig.sent.joined() == "/3=" && r.contains("75"), "repeat with verified result", r + rig.sent.description)
+        rig.expected = ["56.25"]
+        rig.sent = []
+        r = await rig.run("Actually, make that four instead.")
+        check(
+            rig.sent.joined() == "225/4=" && r.contains("56.25"), "explicit numeric correction",
+            r + rig.sent.description)
+        rig.calculator("17")
+        rig.sent = []
+        r = await rig.run("Multiply that by 5")
+        check(r.contains("decline") && rig.sent.isEmpty, "changed display rejected", r)
+        rig.expected = ["13", "36"]
+        rig.sent = []
+        r = await rig.run("Add 5 and 7 then multiply by three")
+        check(
+            !r.contains("completed") && rig.sent.joined() == "5+7=", "wrong first result stops chain",
+            r + rig.sent.description)
+        rig.expected = ["12"]
+        rig.sent = []
+        rig.switchAt = 2
+        r = await rig.run("Add 5 and 7")
+        check(!r.contains("completed") && rig.sent.count <= 2, "changed front app", r + rig.sent.description)
+        // No microphone or system events. A timestamp here simulates the
+        // post-speaker-verification branch only. Typed and diagnostic inputs
+        // use the same planner with no timestamp.
+        do {
+            let isolated = Rig()
+            let arrivals = OwnerTimes()
+            let base = ContinuousClock.now
+            isolated.driver.onOwnerRequest = { arrivals.add($0) }
+            isolated.driver.setVoiceActivation(.handsFree)
+            isolated.driver.joinWindowMs = 20
+            isolated.note(try content("Results"))
+            _ = await isolated.run("How many packets were sent in the morning?")
+            _ = await isolated.run("How many packets were sent in the morning?", decoded: true)
+            _ = await isolated.run("How many packets were sent in the morning?", voice: true)
+            check(arrivals.values.isEmpty, "typed, simulated decode and unverified finals cannot extend listening")
+            for words in [
+                "I told him to open Calculator.", "What's up?", "How are you?", "Can you pass the salt?",
+                "Do you want to grab lunch?", "Could you open the door?", "We should open a file later.",
+                "Did you see that?", "I was going to click the button.",
+            ] {
+                let before = isolated.session.snapshot.request?.id
+                isolated.driver.processDecodedFinal(words, decodeMs: 1, started: 0, ownerAt: base)
+                try await Task.sleep(for: .milliseconds(65))
+                check(
+                    isolated.session.snapshot.request?.id == before && arrivals.values.isEmpty,
+                    "owner small talk ignored: " + words)
+            }
+            check(
+                isolated.sent.isEmpty && isolated.opened.isEmpty && isolated.poster.events.isEmpty,
+                "conversation cannot start actions")
+            for (index, words) in [
+                "How many packets were sent in the morning?", "And in the afternoon?",
+                "How many were lost in the afternoon?", "What about the morning?", "Double that.",
+                "Actually make that three instead.", "Tell me again.",
+            ].enumerated() {
+                let stamp = base.advanced(by: .seconds(index + 1))
+                let result = await isolated.run(words, ownerAt: stamp)
+                check(
+                    arrivals.values.last == stamp && arrivals.values.count == index + 1, "one renewal for " + words,
+                    result)
+            }
+            let before = arrivals.values.count
+            isolated.folder([])
+            let refused = await isolated.run("Open Notes.txt and send it", ownerAt: base)
+            check(
+                refused.contains("decline") && arrivals.values.count == before, "no time credit for a refusal",
+                refused)
+            let hardware = isolated.driver.eventTapOverride as! InjectedEventTap
+            check(hardware.isInstalled, "test tap installed")
+            isolated.driver.retire()
+            await isolated.driver.finishRetiring()
+            isolated.driver.processDecodedFinal("Open Calculator", decodeMs: 0, started: 0, ownerAt: base)
+            isolated.driver.submitRequest("Open Calculator")
+            try await Task.sleep(for: .milliseconds(65))
+            check(
+                !hardware.isInstalled && arrivals.values.count == before && isolated.opened.isEmpty,
+                "retired session closed to callbacks")
+        }
+        print("Session checks", checks - failures, "of", checks)
+        exit(failures == 0 ? 0 : 1)
+    }
+}

@@ -1,0 +1,196 @@
+[
+  [
+    "gate",
+    "Finder",
+    "",
+    [
+      [
+        "Select Agenda.txt in Finder.",
+        "Select the exact file, no open."
+      ],
+      [
+        "Now open it.",
+        "TextEdit showing Agenda.txt."
+      ],
+      [
+        "Where are we supposed to meet now, and at what time?",
+        "Plum Gate, 7:40 AM. The greenhouse is obsolete."
+      ],
+      [
+        "Highlight the place you mentioned.",
+        "Plum Gate selected in the original."
+      ]
+    ]
+  ],
+  [
+    "hose",
+    "Finder",
+    "",
+    [
+      [
+        "Read Announcement.md and write a quick note for the north bed gardeners in a new TextEdit document.",
+        "Tuesday 9 AM to noon interruption plus fill cans by 8:45 AM. No advice to take plants home."
+      ],
+      [
+        "Give it a heading called Water outage.",
+        "New copy headed Water outage. Body stays intact."
+      ],
+      [
+        "Take me back to the original.",
+        "Announcement.md in TextEdit."
+      ]
+    ]
+  ],
+  [
+    "supply",
+    "Finder",
+    "",
+    [
+      [
+        "Compare the grand totals in Apple.pdf and Dune.txt. How much can we save?",
+        "Dune is $19 cheaper ($348 against $367)."
+      ],
+      [
+        "Open the less expensive one.",
+        "Dune.txt front in TextEdit."
+      ],
+      [
+        "Who's the contact there?",
+        "Marti Liu."
+      ]
+    ]
+  ],
+  [
+    "late",
+    "Finder",
+    "",
+    [
+      [
+        "Using Loans.csv, how many hours are late for each team?",
+        "Only Late rows. Orchard 20, River 18, Hill 15."
+      ],
+      [
+        "Rank those totals from highest to lowest.",
+        "Orchard 20, River 18, Hill 15 in that order."
+      ],
+      [
+        "Show me those results in Numbers.",
+        "Two columns with those teams and totals in order."
+      ]
+    ]
+  ],
+  [
+    "crop",
+    "Finder",
+    "",
+    [
+      [
+        "Use April.csv and May.csv together. How many crates did we get for each crop?",
+        "Peas 20, Kale 17, Mint 11."
+      ],
+      [
+        "How about just the North plot?",
+        "Peas 12, Kale 3, Mint 11."
+      ],
+      [
+        "Put that breakdown in Numbers.",
+        "One row per crop for North only."
+      ]
+    ]
+  ],
+  [
+    "fieldkit",
+    "Finder",
+    "",
+    [
+      [
+        "Open Receipt.png in Preview. What's the grand total?",
+        "Preview and $243."
+      ],
+      [
+        "In Calculator split that six ways.",
+        "40.5 shown in Calculator."
+      ],
+      [
+        "Let's see the calculation in a new TextEdit note.",
+        "New copy with 243 ÷ 6 = 40.5 or equivalent."
+      ]
+    ]
+  ],
+  [
+    "walk",
+    "Finder",
+    "",
+    [
+      [
+        "Check Share.pdf for the pickup time.",
+        "5:35 PM, not the return time."
+      ],
+      [
+        "It takes me twenty five minutes to walk over and I want to be ten minutes early. When do I head out?",
+        "5:00 PM departure."
+      ],
+      [
+        "Make me a fresh TextEdit reminder with when to leave and what to bring.",
+        "5 PM, volunteer card and clean canvas bag."
+      ]
+    ]
+  ],
+  [
+    "repair",
+    "Finder",
+    "",
+    [
+      [
+        "Open Worklog.txt in TextEdit. What's holding up the herb bed repair?",
+        "Missing screws, no confusion with the accessible bed. TextEdit front."
+      ],
+      [
+        "Who's doing what, and when?",
+        "Morgan brings screws Thursday morning and Ray fixes the herb bed afterwards."
+      ],
+      [
+        "Turn that answer into two bullets in a new TextEdit note.",
+        "One bullet per person, Thursday and order retained."
+      ]
+    ]
+  ],
+  [
+    "terms",
+    "Finder",
+    "",
+    [
+      [
+        "Which supplier in Apple.pdf and Dune.txt can get here before April 16?",
+        "Apple on April 14. Dune misses the cutoff."
+      ],
+      [
+        "Open that one.",
+        "Apple.pdf front in Preview."
+      ],
+      [
+        "Where will they drop it off?",
+        "North gate."
+      ]
+    ]
+  ],
+  [
+    "leaf",
+    "Skyfall Web Exercise",
+    "Leaflet.html",
+    [
+      [
+        "According to this page, do I have to bring anything if I'm just visiting?",
+        "Visitors need their own bags. They need not contribute plants."
+      ],
+      [
+        "How many plants can I take home if I bring none?",
+        "Two."
+      ],
+      [
+        "Make a new TextEdit note with both answers.",
+        "Bags and two plants. No wrong eligibility requirements."
+      ]
+    ]
+  ]
+]

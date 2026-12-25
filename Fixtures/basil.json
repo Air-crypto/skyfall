@@ -1,0 +1,173 @@
+[
+  [
+    "coord",
+    "Finder",
+    "",
+    [
+      [
+        "Please select the file Assignment.txt in Finder without opening it.",
+        "Only Assignment.txt selected in Finder."
+      ],
+      [
+        "Please open it.",
+        "Original frontmost in TextEdit."
+      ],
+      [
+        "Could you please tell me the name of the shift coordinator?",
+        "Lan Jiang, not Kai Serra."
+      ],
+      [
+        "Please highlight the name of the shift coordinator you just mentioned.",
+        "Lan Jiang selected in the original document."
+      ]
+    ]
+  ],
+  [
+    "balance",
+    "Finder",
+    "",
+    [
+      [
+        "Please use Invoice.pdf and Labels.txt to find the total we still owe.",
+        "$310.40 across both unpaid balances."
+      ],
+      [
+        "Please use Calculator to split the remaining balance equally among eight people.",
+        "38.8 shown in Calculator."
+      ],
+      [
+        "Please write the full calculation to a fresh TextEdit note.",
+        "TextEdit shows the split, 310.40 divided by eight is 38.80."
+      ]
+    ]
+  ],
+  [
+    "access",
+    "Finder",
+    "",
+    [
+      [
+        "Please compare River.pdf, Tower.txt, and Gallery.txt to find a venue with 100 seats or more, wheelchair access, a projector, and a cost of no more than $500.",
+        "Only Gallery meets the seat, access, equipment and budget constraints."
+      ],
+      [
+        "Please open the venue that meets all those conditions.",
+        "Gallery.txt open in TextEdit."
+      ],
+      [
+        "Get me the contact info for that supplier.",
+        "Toni Mayer."
+      ]
+    ]
+  ],
+  [
+    "miles",
+    "Finder",
+    "",
+    [
+      [
+        "Please total the approved miles for each driver from Transport.csv.",
+        "Quinn 37, Mona 40, Ali 25. Approved rows only."
+      ],
+      [
+        "Please total the approved miles for each driver on the West route.",
+        "West approved miles only. Quinn 28, Mona 16, Ali 6."
+      ],
+      [
+        "Please put those totals into a new Numbers spreadsheet.",
+        "New table with those driver names and West approved miles."
+      ]
+    ]
+  ],
+  [
+    "budget",
+    "Finder",
+    "",
+    [
+      [
+        "Using Grants.tsv, tell me which departments spent more than planned and how much each one overran.",
+        "Sets by 60 and Sound by 48. No other department overspent."
+      ],
+      [
+        "Create a new Numbers table with just the departments that spent more than planned and the amount each one overran.",
+        "Only Sets and Sound. Correct overages."
+      ]
+    ]
+  ],
+  [
+    "clock",
+    "Finder",
+    "",
+    [
+      [
+        "Open RunSheet.txt and tell me the current sound check time.",
+        "5:40 PM in TextEdit. Ignore old plan and show time."
+      ],
+      [
+        "Tell me the latest setup start time if testing and setup happen one after the other.",
+        "5:00 PM using 25 and 15 minutes before 5:40 PM."
+      ],
+      [
+        "Put both answers in a new TextEdit note.",
+        "The updated 5:40 PM sound check and the 5:00 PM start."
+      ]
+    ]
+  ],
+  [
+    "retire",
+    "Finder",
+    "",
+    [
+      [
+        "Please put the four closing steps in Closing.md as a numbered list in a new TextEdit note.",
+        "Four in order, key, lamps, drawer C, sign. Never perform the demo."
+      ],
+      [
+        "Please add the title \"End of shift\" above the list of four closing steps in the new TextEdit note.",
+        "Revised copy titled End of shift, same four ordered steps."
+      ],
+      [
+        "Return me to the original file.",
+        "The exercise folder if the original was read there, or Closing.md in TextEdit."
+      ]
+    ]
+  ],
+  [
+    "locker",
+    "Finder",
+    "",
+    [
+      [
+        "Open Parcel.png in Preview and tell me the pickup time and location.",
+        "Preview. 4:55 PM at Garden kiosk."
+      ],
+      [
+        "What's the tracking ID and locker number from the image?",
+        "FAN-205 and 17."
+      ],
+      [
+        "Please put both answers in a new TextEdit note.",
+        "New note with all four details."
+      ]
+    ]
+  ],
+  [
+    "shift",
+    "Finder",
+    "",
+    [
+      [
+        "Open Dress.md and tell me what to bring and where to start if I'm a volunteer.",
+        "Photo ID, green door to collect a token, not a cast entrance. TextEdit front."
+      ],
+      [
+        "Who checks the token and how do I know which bag to take?",
+        "Robin checks it. Bag number matches token number."
+      ],
+      [
+        "Please create a new TextEdit note with a short checklist combining both answers.",
+        "All four instructions, no cast-only directions."
+      ]
+    ]
+  ]
+]

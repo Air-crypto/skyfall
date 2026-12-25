@@ -1,0 +1,6 @@
+Shutdown checklist
+1. Log the tank pressure.
+2. Close the feed valve.
+3. Wait 12 minutes.
+4. Disconnect both pumps.
+5. Store the tools in bin 14.

@@ -1,0 +1,6 @@
+Team,Location,Status,Hours,Cost
+West,Hall,Confirmed,3,60
+North,Garden,Confirmed,1,21
+South,Booth,Pending,7,96
+South,Hall,Confirmed,5,83
+East,Hall,Cancelled,3,92

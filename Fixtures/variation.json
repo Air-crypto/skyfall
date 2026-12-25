@@ -1,0 +1,93 @@
+[
+  [
+    "roster",
+    "Finder",
+    "",
+    [
+      [
+        "Using Stewards.csv and Rota.csv, tell me who is covering the West booth and when they start.",
+        "Nina Zhang at 9:45 AM"
+      ],
+      [
+        "And when do they finish?",
+        "2:10 PM"
+      ],
+      [
+        "What time do they start again?",
+        "9:45 AM"
+      ]
+    ]
+  ],
+  [
+    "procurement",
+    "Finder",
+    "",
+    [
+      [
+        "From Purchase.csv, total the approved quantities by supplier in descending order.",
+        "Sawyer 31, Oriole 29, Reed 18"
+      ],
+      [
+        "Include the pending ones too.",
+        "Oriole 53, Sawyer 39, Reed 31. Exclude cancelled."
+      ],
+      [
+        "Make a Numbers table with the new breakdown.",
+        "Table with updated totals only."
+      ]
+    ]
+  ],
+  [
+    "inventory",
+    "Finder",
+    "",
+    [
+      [
+        "Use Pantry.csv to work out which items are below target and how many of each we need.",
+        "Trays 105, Cups 68, Towels 1. No other items."
+      ],
+      [
+        "Put just the shortages in a new Numbers spreadsheet.",
+        "Table with three shortfalls and no other items."
+      ]
+    ]
+  ],
+  [
+    "costs",
+    "Finder",
+    "",
+    [
+      [
+        "Open Service.txt and tell me the amount still due.",
+        "687"
+      ],
+      [
+        "What does that work out to split three ways?",
+        "229"
+      ],
+      [
+        "Actually, split it between six of us instead.",
+        "114.50"
+      ]
+    ]
+  ],
+  [
+    "program",
+    "Finder",
+    "",
+    [
+      [
+        "Read Talks.md. What time does the glass demonstration start?",
+        "1:55 PM"
+      ],
+      [
+        "What time will it finish?",
+        "2:45 PM"
+      ],
+      [
+        "And what would that be in 24 hour time?",
+        "14:45"
+      ]
+    ]
+  ]
+]

@@ -1,0 +1,74 @@
+[
+ [
+  "Ferry update",
+  "The south ferry stays in service during the rain. The north ferry shuts down when visibility falls below one mile. Night operations end at 9:40 PM on both routes. Passengers with bicycles must use the upper ramp. Wheelchairs can board at the lower landing.",
+  [
+   "Which ferry is still running if it rains?",
+   "Where should the cyclists board?",
+   "And how about wheelchair users?"
+  ]
+ ],
+ [
+  "Print pickup",
+  "PICKUP SLIP\nShop: Ink Barrel\nOrder ID: PHZ-1028\nPickup window: 3:35 PM to 5:45 PM\nPickup location: Building 7, service lobby\nCards accepted at the counter. Leave paper sleeves on the recycling cart.",
+  [
+   "What is my order ID?",
+   "Where do I pick it up?",
+   "What is the latest I could arrive?"
+  ]
+ ],
+ [
+  "Park program",
+  "Classes move to the greenhouse in heavy rain. Otherwise, meet by the pond. The all-ages tour starts at 2:10 PM. The pollinator demo starts at 2:40 PM. Both last 35 minutes. A 10-minute walk separates the pond from the parking lot.",
+  [
+   "If it pours, where is the meeting point?",
+   "When is the pollinator demonstration?",
+   "What time does that end?"
+  ]
+ ],
+ [
+  "Rental desk",
+  "Return tents to the west shed. Bikes must be returned in person. Never put a bike key in the mail slot. The front desk handles bikes from 8:30 AM until 6 PM. Canoes can be left at either dock with a tag. Bring photo identification if collecting a reservation.",
+  [
+   "Can I just drop a bike key into the mail slot?",
+   "Where can I leave the canoe?",
+   "Who is managing the desk this evening?"
+  ]
+ ],
+ [
+  "Backup schedule",
+  "The first copy starts every morning at seven. Iris checks the backup after breakfast. Nathan tests recovery on the first Monday of each month. Report any errors to Corinne before lunch. An intact backup is required before removing older copies.",
+  [
+   "Who tests the recovery process?",
+   "How often is that test run?",
+   "Who should I tell about errors?"
+  ]
+ ],
+ [
+  "Packing note",
+  "Take batteries out of the camera before wrapping it. The camera goes into the gray padded case. Put the mounting bracket and washers in a clear zip bag with a red label. Do not ship the charger. Allow two business days for ground transport.",
+  [
+   "What do I have to do before I wrap up the camera?",
+   "What goes in the clear zip bag?",
+   "Does the charger go along with it?"
+  ]
+ ],
+ [
+  "Supply order",
+  "Stationery\n16 folders at $2.00 each\n5 pads at $6.00 each\nShipping: $8.00\nSubtotal: $62.00\nAmount paid: $10.00\nBalance due: $60.00",
+  [
+   "How much is left to pay?",
+   "Split that three ways.",
+   "What was the shipping charge again?"
+  ]
+ ],
+ [
+  "Policy excerpt",
+  "Community room rules\nPets are welcome on the terrace. Only service animals are permitted indoors. You may bring snacks, but leave all drinks outside the archive. Daily attendance is capped at 22. Monthly membership is not required.",
+  [
+   "Are pets allowed inside?",
+   "Can I take my tea into the archive?",
+   "Do I need to be a member?"
+  ]
+ ]
+]

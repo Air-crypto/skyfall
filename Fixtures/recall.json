@@ -1,0 +1,65 @@
+[
+  [
+    "other",
+    "Finder",
+    "",
+    [
+      [
+        "What was the proposal reference we discussed in the previous session?",
+        "Recall the proposal code only from saved memory."
+      ],
+      [
+        "What were we working on before I restarted Skyfall?",
+        "Identify the file and summarize the task."
+      ]
+    ]
+  ],
+  [
+    "still",
+    "Finder",
+    "",
+    [
+      [
+        "Which proposal reference did you give me earlier?",
+        "Recall across two or more sessions."
+      ],
+      [
+        "Forget our conversation.",
+        "Clear recent memory."
+      ]
+    ]
+  ],
+  [
+    "blank",
+    "Finder",
+    "",
+    [
+      [
+        "What were we doing last session?",
+        "No saved exchanges."
+      ]
+    ]
+  ],
+  [
+    "stale",
+    "Finder",
+    "",
+    [
+      [
+        "Now open it.",
+        "Refuse any action, no inherited permission."
+      ]
+    ]
+  ],
+  [
+    "zero",
+    "Finder",
+    "",
+    [
+      [
+        "Clear my conversation.",
+        "Clear only test conversations."
+      ]
+    ]
+  ]
+]
