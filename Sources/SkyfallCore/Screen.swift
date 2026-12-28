@@ -141,41 +141,113 @@ public func captureJPEG(
     return (path, directory)
 }
 
-/// The front window of `pid` as a JPEG up to `maxWidth` pixels wide, whatever
-/// lies over it. nil without the Screen Recording permission or a window.
-public func windowPicture(pid: pid_t, maxWidth: Double = 1400) async -> Data? {
-    let list =
-        CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-        as? [[String: Any]] ?? []
-    // Front to back.
-    let front = list.first { window in
-        let bounds = window[kCGWindowBounds as String] as? [String: Double] ?? [:]
-        return window[kCGWindowOwnerPID as String] as? pid_t == pid && window[kCGWindowLayer as String] as? Int == 0
-            && bounds["Width"] ?? 0 >= 100 && bounds["Height"] ?? 0 >= 60
+/// Bridge ScreenCaptureKit's callback API without blocking a cooperative
+/// worker thread. Cancellation, timeout and completion may race. Only the
+/// first takes the continuation, and late images are never retained.
+private final class CaptureResult<Value: Sendable>: @unchecked Sendable {
+    private var continuation: CheckedContinuation<Value?, Never>?
+    private var finished = false
+    private let lock = NSLock()
+
+    func resolve(_ value: Value?) {
+        let pending = lock.withLock {
+            finished = true
+            defer { continuation = nil }
+            return continuation
+        }
+        pending?.resume(returning: value)
     }
-    guard let number = front?[kCGWindowNumber as String] as? CGWindowID,
-        CGPreflightScreenCaptureAccess()
-    else { return nil }
-    // The Swift 6.1 SDK's imported async ScreenCaptureKit methods crash in
-    // their Objective-C completion trampolines on this Mac. Use callbacks,
-    // with a bounded wait off the main thread and recheck window ownership.
-    let box = CaptureBox()
-    SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { content, _ in
-        guard
-            let window = content?.windows.first(where: {
-                $0.windowID == number && $0.owningApplication?.processID == pid
-            }), window.frame.width > 0, window.frame.height > 0
-        else { return box.finish(nil) }
-        let filter = SCContentFilter(desktopIndependentWindow: window)
-        let configuration = SCStreamConfiguration()
-        let width = min(maxWidth, window.frame.width * Double(filter.pointPixelScale))
-        configuration.width = max(1, Int(width))
-        configuration.height = max(1, Int((width * window.frame.height / window.frame.width).rounded()))
-        configuration.showsCursor = false
-        SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration) { image, _ in
-            box.finish(image)
+
+    func wait(_ start: @escaping @Sendable (@escaping @Sendable (Value?) -> Void) -> Void) async -> Value? {
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { next in
+                let ready = lock.withLock {
+                    guard !finished else { return false }
+                    continuation = next
+                    return true
+                }
+                guard ready else { return next.resume(returning: nil) }
+                DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 2) { [self] in
+                    resolve(nil)
+                }
+                start { [self] in resolve($0) }
+            }
+        } onCancel: { self.resolve(nil) }
+    }
+}
+
+/// A short-lived capture of one window. Reuse the immutable filter for a
+/// pair of independent still images. There is no video stream or cache.
+/// Only the private ScreenCaptureKit filter needs unchecked sendability.
+public final class WindowCapture: @unchecked Sendable {
+    private struct Identity: Equatable {
+        let pid: pid_t
+        let number: CGWindowID
+        let frame: CGRect
+
+        static func front(_ pid: pid_t) -> Self? {
+            guard pid > 0, CGPreflightScreenCaptureAccess(),
+                let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                    kCGNullWindowID) as? [[String: Any]] else { return nil }
+            for w in list where w[kCGWindowOwnerPID as String] as? pid_t == pid
+                && w[kCGWindowLayer as String] as? Int == 0 {
+                guard let b = w[kCGWindowBounds as String] as? [String: Double],
+                    let x = b["X"], let y = b["Y"], let width = b["Width"], let height = b["Height"],
+                    width >= 100, height >= 60, let number = w[kCGWindowNumber as String] as? CGWindowID
+                else { continue }
+                return Identity(pid: pid, number: number, frame: CGRect(x: x, y: y, width: width, height: height))
+            }
+            return nil
         }
     }
-    guard let image = box.wait(seconds: 2) else { return nil }
+    private let id: Identity
+    private let filter: SCContentFilter
+    private let size: CGSize
+
+    private init(_ window: SCWindow, _ id: Identity) {
+        self.id = id
+        self.filter = SCContentFilter(desktopIndependentWindow: window)
+        self.size = window.frame.size
+    }
+
+    public var current: Bool { !Task.isCancelled && Identity.front(id.pid) == id }
+
+    public static func front(pid: pid_t) async -> WindowCapture? {
+        guard !Task.isCancelled, let id = Identity.front(pid) else { return nil }
+        let source = await CaptureResult<WindowCapture>().wait { finish in
+            SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { content, _ in
+                guard let window = content?.windows.first(where: {
+                    $0.windowID == id.number && $0.owningApplication?.processID == id.pid
+                }), window.frame.width > 0, window.frame.height > 0 else { return finish(nil) }
+                finish(WindowCapture(window, id))
+            }
+        }
+        return source
+    }
+
+    public func image(maxWidth: Double) async -> CGImage? {
+        guard maxWidth.isFinite, maxWidth >= 1, current else { return nil }
+        let width = min(maxWidth, size.width * Double(filter.pointPixelScale))
+        let height = (width * size.height / size.width).rounded()
+        guard (1...16384).contains(width), (1...16384).contains(height),
+            width * height <= 64_000_000 else { return nil }
+        let image = await CaptureResult<CGImage>().wait { [self] finish in
+            let configuration = SCStreamConfiguration()
+            configuration.width = Int(width)
+            configuration.height = Int(height)
+            configuration.showsCursor = false
+            SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration) { image, _ in
+                finish(image)
+            }
+        }
+        guard current else { return nil }
+        return image
+    }
+}
+
+/// The front window of `pid` as a JPEG for clients which require encoded data.
+public func windowPicture(pid: pid_t, maxWidth: Double = 1400) async -> Data? {
+    guard let source = await WindowCapture.front(pid: pid),
+        let image = await source.image(maxWidth: maxWidth) else { return nil }
     return NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.8])
 }

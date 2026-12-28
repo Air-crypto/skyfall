@@ -1,5 +1,6 @@
 import AVFoundation
 import AppKit
+import Carbon.HIToolbox
 import Foundation
 import SkyfallCore
 import SkyfallVoice
@@ -57,7 +58,10 @@ final class ActiveRequest: @unchecked Sendable {
     var uncertainFragment = false
     var resolved = true
     var interpretedSite: WebsiteRequest?
+    var boundSearch: BoundSiteSearch?
+    var followsLaunch = false
     var triedInterpretation = false
+    var preparedIntent: SpokenIntent?
     let cancelled = CancelFlag()
     private let lock = NSLock()
 
@@ -93,6 +97,11 @@ final class ActiveRequest: @unchecked Sendable {
     var managed: PersonalWork?
     var pendingReply: (String, Dialogue.Reply, String, PersonalSurface)?
     var boundFront: PersonalSurface?
+    var boundWindow: WindowReference?
+    var confirmedForeground: (app: AppRef, surface: PersonalSurface)?
+    var browserQuestion: PendingBrowserQuestion?
+    var questionWindow: WindowReference?
+    var scrollPage: (URL, LivePageAnchor)?
     var readContext: (PersonalSurface, String)?
     var followOnCompletion: DialogueFollow?
     var linkedFrom: DialogueFollow?
@@ -107,6 +116,9 @@ final class ActiveRequest: @unchecked Sendable {
     var expectedAppName: String?
     var expectedPid: Int32 = 0
     var actionCount = 0
+    var progress = VoiceProgress()
+    var extendsVoiceGoal: Bool { verifiedSpeechAt != nil && agent == nil && !previewOnly }
+    var delivery: SpeechDelivery?
     var currentTaskText: String
     var continuationText: String?
     /// The live loop re-reads the screen after a non-instant plan and decides
@@ -123,6 +135,14 @@ final class ActiveRequest: @unchecked Sendable {
     var lastAction: PlannedAction?
     /// Whether the screen reacted to the last step; nil when not checked.
     var lastStepChanged: Bool?
+    var isSingleVoiceLaunch: Bool {
+        withLock { state in
+            guard state.extendsVoiceGoal, let work = state.managed, work.queue.isEmpty,
+                work.bridge == nil, case .application = work.proof,
+                state.plan.count == 1, state.continuationText == nil else { return false }
+            return true
+        }
+    }
     /// The planned step needs a confirmation the action alone does not show:
     /// the cascade flagged it, or the model wrote the text itself.
     var planNeedsConfirm = false
@@ -487,6 +507,11 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
     public var systemPromptProvider: (@Sendable () -> Bool)?
     /// Tests: called right after one action posts, before settle waiting.
     public var liveEventPostedHook: (@Sendable (PlannedAction, Int, Int) -> Void)?
+    /// Optional in-memory benchmark, first successful executor return per voice request.
+    public var liveVoiceTimingHook: (@Sendable (VoiceActionLatency) -> Void)?
+    public var prepareDuringPause = true
+    private var speechTimings: [(ContinuousClock.Instant, SpeechDelivery)] = []
+    private var deliveredIntent: DeliveredIntent?
     /// App: called with the point whenever a click or vision-grounded click
     /// is about to be performed, so the UI can show a click ripple there.
     /// Invoked on the live loop's task — hop to the main actor in the UI.
@@ -593,6 +618,7 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
     private var request: ActiveRequest?
     /// Typed while another request ran; starts as soon as that one has ended.
     private var voiceTasks = VoiceTaskQueue()
+    private var recentSearchScope: SearchScope?
     private var voiceRevision = 0
     private var drainingGeneration: UInt64?
     public var queuedVoiceTasks: [String] {
@@ -693,6 +719,7 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
     /// The question of a pending yes/no `ask`: the next yes/no final is its
     /// answer, not a new request.
     private var pendingAsk: String?
+    private var pendingBrowser: PendingBrowserQuestion?
     /// The element a pending "Did you mean <label>?" ask proposes: "yes"
     /// clicks it. Nil for asks with nothing concrete to accept.
     private var pendingAskLabel: String?
@@ -1370,6 +1397,10 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
 
             let choice = MicChoice(voiceSettings)
             let mic = MicSource(deviceUID: choice.deviceUID, cancelsEcho: choice.cancelsEcho)
+            mic.onDiscontinuity = { [weak self] in
+                guard let self else { return }
+                self.withLock { self.voiceFeeder }?.discontinuity()
+            }
             mic.onChunk = { [weak self] samples, rms in
                 // It may be turned off while it is still starting.
                 guard let self, withLock({ self.micEnabled }) else { return }
@@ -1409,7 +1440,9 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
                 return outcome
             }
             switch outcome {
-            case .listen: return
+            case .listen:
+                prewarmForListening()
+                return
             case .reopen: mic.stop()
             case .discard:
                 mic.stop()
@@ -1435,9 +1468,6 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
             send(.voiceFailed(voiceLoadError(error)))
             return false
         }
-        // Round 11, section D: listening has started - load the language
-        // model in the background so the first request does not pay it.
-        warmModel()
         return true
     }
 
@@ -1455,12 +1485,90 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
         if withLock({ retired || voiceSession != nil }) { return }
         let kind = voiceEngineKind
         let session = await MainActor.run { UnifiedVoiceSession(kind: kind) }
+        let usePreview = prepareDuringPause
         await MainActor.run {
+            session.prepareDuringPause = usePreview
+            session.scoreLaunch = { [weak self] words in self?.scoreIfIdle(words) }
             session.capturePage = { [weak self] in self?.captureLivePage() }
+            session.captureReadingWindow = { [weak self] role in
+                guard let self, self.liveSpeechEpoch != nil, !self.confirmAppLaunches,
+                    !PersonalSessionGuard.locked, !isSystemPromptShowing(), !IsSecureEventInputEnabled(),
+                    self.withLock({ self.request == nil && self.pendingAsk == nil && self.pendingChoice == nil
+                        && self.voiceTasks.entries.isEmpty && self.heldFragment == nil && self.drainingGeneration == nil }),
+                    let app = role.runningApp(), !self.liveSettings.isBlocked(bundleId: app.bundleId, name: app.name),
+                    self.actingPolicy.actsEverywhere || self.liveSettings.allowedApps[app.bundleId] != nil
+                else { return nil }
+                return role.bind(app)
+            }
+            session.focusFeedback = { [weak self] in self?.send(.statusText($0)) }
+            session.switchSucceeded = { [weak self] prior in
+                guard let self, let receipt = self.withLock({ self.lastSpokenSwitch }),
+                    self.liveSpeechEpoch == prior.epoch, receipt.issued >= prior.issued,
+                    receipt.id == prior.app.bundleId, !self.confirmAppLaunches,
+                    !self.liveSettings.isBlocked(bundleId: receipt.id, name: prior.app.name),
+                    self.actingPolicy.actsEverywhere || self.liveSettings.allowedApps[receipt.id] != nil,
+                    !PersonalSessionGuard.locked, !self.isSystemPromptShowing(), !IsSecureEventInputEnabled(),
+                    let front = NSWorkspace.shared.frontmostApplication,
+                    front.bundleIdentifier == receipt.id, front.processIdentifier == receipt.pid,
+                    let live = ReversibleFocus.window(front, single: true), receipt.window.isSame(as: live),
+                    ReversibleFocus.noInput(for: self.personalNow - receipt.at) else { return false }
+                return true
+            }
+            session.readAnswer = { [weak self] in await self?.readWhileListening($0) }
+            // Keep a provisional answer out of agent and action histories.
+            session.readoutChanged = { [weak self] in self?.session?.send(.readout($0)) }
+            session.previewApp = { [weak self, weak session] words, app in
+                guard let self, let epoch = self.liveSpeechEpoch, !self.personalFixture,
+                    self.targetOverride == nil, self.liveAppOpener == nil,
+                    case .user = self.heardWhileReplying(words),
+                    OwnerRequest.directed(words), OwnerVoice.shared.mode == .active else { return nil }
+                let revision = OwnerVoice.shared.revision
+                let role = WindowRole.request(words)
+                let named = NamedWindow.preview(words)
+                guard self.actingPolicy.actsEverywhere, !self.confirmAppLaunches, !self.confirmRoutineActions,
+                    !self.liveSettings.isBlocked(bundleId: app.bundleId, name: app.name),
+                    !PersonalSessionGuard.locked, !self.isSystemPromptShowing(), !IsSecureEventInputEnabled()
+                else { return nil }
+                let required = role ?? named?.role
+                let binding = required?.bind(app)
+                guard required == nil || binding != nil else { return nil }
+                if let named {
+                    guard let binding, named.verifies(binding) else { return nil }
+                }
+                return ReversibleFocus.begin(app, fresh: {
+                    (binding?.current() ?? true) && session?.previewAudioCurrent == true
+                }) { [weak self] sourceID, sourceName in
+                    guard let self, self.liveSpeechEpoch == epoch, OwnerVoice.shared.revision == revision,
+                        OwnerVoice.shared.mode == .active, self.actingPolicy.actsEverywhere,
+                        !self.confirmAppLaunches, !self.confirmRoutineActions,
+                        !self.liveSettings.isBlocked(bundleId: sourceID, name: sourceName),
+                        !self.liveSettings.isBlocked(bundleId: app.bundleId, name: app.name),
+                        !PersonalSessionGuard.locked, !self.isSystemPromptShowing() else { return false }
+                    return self.withLock {
+                        self.request == nil && self.drainingGeneration == nil && self.voiceTasks.entries.isEmpty
+                            && self.heldFragment == nil && self.pendingAsk == nil && self.pendingChoice == nil
+                    }
+                }
+            }
+            session.permitsPreview = { [weak self] in
+                guard let self else { return false }
+                return self.withLock {
+                    self.request == nil && self.drainingGeneration == nil && self.voiceTasks.entries.isEmpty
+                }
+            }
+            session.permitsLiveLaunch = { [weak self] in
+                guard let self, self.liveSpeechEpoch != nil,
+                    self.withLock({ self.heldFragment == nil && self.pendingAsk == nil && self.pendingChoice == nil }),
+                    let app = NSWorkspace.shared.frontmostApplication, let id = app.bundleIdentifier,
+                    id != "com.apple.finder", !PersonalSessionGuard.locked else { return false }
+                return self.withLock { self.request }?.withLock {
+                    $0.agent == nil && !$0.paused && !$0.pendingConfirm && $0.permissionApp == nil
+                } ?? true
+            }
         }
         await session.enableLiveTasks(epoch: { [weak self] in self?.liveSpeechEpoch },
             interrupted: { [weak self] in self?.abandonVoiceTasks() })
-        await session.setHandler { [weak self] event in
+        await session.setHandler { [weak self, weak session] event in
             if case .final = event {
                 let revision = OwnerVoice.shared.revision
                 self?.withLock {
@@ -1468,7 +1576,8 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
                     self?.voiceRevision = revision
                 }
             }
-            self?.handleVoiceEvent(event)
+            self?.handleVoiceEvent(event, timing: session?.deliveredTiming, intent: session?.deliveredIntent,
+                window: session?.deliveredWindow)
         }
         try await session.start(
             modelsRoot: modelsRoot,
@@ -1504,7 +1613,8 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
         }
     }
 
-    private func handleVoiceEvent(_ event: VoicePipelineEvent) {
+    private func handleVoiceEvent(_ event: VoicePipelineEvent, timing: SpeechDelivery? = nil,
+        intent: SpokenIntent? = nil, window: WindowReference? = nil) {
         guard !withLock({ retired }) else { return }
         switch event {
         case .activity(let speaking):
@@ -1538,7 +1648,17 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
                 micEnabled && !retired && voiceEngineKind == .parakeet ? .now : nil
             }
             guard ownerAt != nil || withLock({ voiceCheckFinals != nil }) else { return }
-            processDecodedFinal(text, decodeMs: decodeMs, started: startedAt, ownerAt: ownerAt)
+            if let ownerAt, let timing, liveVoiceTimingHook != nil {
+                withLock {
+                    speechTimings.append((ownerAt, timing))
+                    if speechTimings.count > 64 { speechTimings.removeFirst() }
+                }
+            }
+            if let ownerAt, let intent {
+                withLock { deliveredIntent = DeliveredIntent(at: ownerAt, words: text, label: intent) }
+            }
+            defer { if intent != nil { withLock { deliveredIntent = nil } } }
+            processDecodedFinal(text, decodeMs: decodeMs, started: startedAt, ownerAt: ownerAt, window: window)
         }
     }
 
@@ -1631,6 +1751,7 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
     /// The request in what was said: without the fillers before it and
     /// without what the speaker took back.
     static func settledRequest(_ spoken: String) -> String {
+        if let change = TurnRefinement.replacement(spoken) { return change }
         if let correction = LocalCalculation.correction(spoken) ?? DialogueFollow.amountCorrection(spoken) {
             return correction
         }
@@ -1889,9 +2010,27 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
         processDecodedFinal(text, decodeMs: 0, started: uptimeMs())
         return true
     }
+    /// A personal-sounding "how many do we have in total?" is a valid
+    /// follow-up only while the verified spreadsheet is still in front.
+    /// The reader independently rechecks the window, scope and grid.
+    private func currentTableQuestion(_ text: String) -> Bool {
+        guard let (receipt, surface, at) = withLock({ () -> (VisibleTotal.Context, PersonalSurface, Double)? in
+            guard let prior = dialogue.turns.last, let receipt = prior.reply.visibleTotal,
+                let surface = dialogueSurface else { return nil }
+            return (receipt, surface, prior.at)
+        }), (0...30).contains(personalNow - at),
+            VisibleTotal.followUp(text, context: receipt)?.includeAll == true,
+            LocalText.has(#"\b(?:altogether|all together|total)\b"#, text),
+            let front = NSWorkspace.shared.frontmostApplication,
+            front.processIdentifier == surface.pid, let expected = surface.window,
+            let current = PersonalCommands.window(front.processIdentifier),
+            current.isSame(as: expected) else { return false }
+        return true
+    }
+
     func processDecodedFinal(
         _ text: String, decodeMs: Double, started: Double,
-        ownerAt: ContinuousClock.Instant? = nil
+        ownerAt: ContinuousClock.Instant? = nil, window: WindowReference? = nil
     ) {
         guard !withLock({ retired }) else { return }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1927,7 +2066,8 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
         // In hands-free mode people can still address Skyfall by name. Strip
         // only an exact leading address before applying the conversation filter.
         let handsFree = voiceSettings.activation == .handsFree
-        let original = handsFree ? OwnerRequest.withoutAddress(addressedText) : addressedText
+        let spoken = handsFree ? OwnerRequest.withoutAddress(addressedText) : addressedText
+        let original = ownerAt != nil && spoken.contains(",") ? SpokenApplication.namedSwitch(spoken) ?? spoken : spoken
         var forUs = original
         if ownerAt != nil && handsFree && !RequestGate.isStop(original) {
             guard let intended = ConversationalSpeech.addressedPart(original) else {
@@ -1935,6 +2075,11 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
                 return
             }
             forUs = ConversationalSpeech.cleaned(intended)
+            if let back = WindowRole.idleReturn(forUs),
+                withLock({ request == nil && heldFragment == nil && pendingAsk == nil && pendingChoice == nil
+                    && voiceTasks.entries.isEmpty && drainingGeneration == nil }) {
+                forUs = back
+            }
         }
         if forUs.isEmpty {
             send(.transcriptFinal(trimmed))
@@ -1942,10 +2087,15 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
             stayAwake(forMs: wakeWindowMs)
             return
         }
+        let idle = withLock { request == nil && voiceTasks.entries.isEmpty && drainingGeneration == nil
+            && pendingChoice == nil && pendingAsk == nil && heldFragment == nil }
+        if ownerAt != nil, idle, let title = DocumentInput.idleTitleQuestion(forUs),
+            let id = NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
+            DocumentInput.webApps.contains(id) { forUs = title }
         // Drop obvious room conversation before it becomes a transcript,
         // planner input, history entry, or timer candidate. Never suppress stop.
         if ownerAt != nil, voiceSettings.activation == .handsFree,
-            !RequestGate.isStop(forUs), OwnerRequest.sayingToSomeoneElse(forUs)
+            !RequestGate.isStop(forUs), OwnerRequest.sayingToSomeoneElse(forUs), !currentTableQuestion(forUs)
         {
             withLock {
                 heldFragment = nil
@@ -1953,12 +2103,29 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
             }
             return
         }
-        handleFinal(forUs, decodeMs: decodeMs, started: started, ownerAt: ownerAt)
+        if ownerAt != nil {
+            let scope = withLock { () -> SearchScope? in
+                defer { recentSearchScope?.correctionUntil = nil }
+                return recentSearchScope
+            }
+            let recent = scope.map {
+                $0.resultTab != nil && ContinuousClock.now - $0.at < .seconds(30)
+            }
+            if idle, recent == true, let scope, let until = scope.correctionUntil, .now < until,
+                scope.browserID == NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
+                scope.resultLocation != nil, scope.canCorrect(at: .now, idle: ReversibleFocus.noInput),
+                let corrected = SiteSearch.correctedTerms(forUs) {
+                forUs = corrected
+            } else {
+                forUs = SiteSearch.spoken(WebsiteRequest.spokenBrowser(forUs), recentSite: recent == true)
+            }
+        }
+        handleFinal(forUs, decodeMs: decodeMs, started: started, ownerAt: ownerAt, window: window)
     }
 
     private func handleFinal(
         _ trimmed: String, decodeMs: Double, started: Double,
-        ownerAt: ContinuousClock.Instant?
+        ownerAt: ContinuousClock.Instant?, window: WindowReference? = nil
     ) {
         vadDebugLog("segment decode \(Int(decodeMs)) ms: \(trimmed.prefix(40))")
         withLock {
@@ -1973,6 +2140,23 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
         }
         let display = SkyfallCore.redactIfSecureSpeech(trimmed, spoken: true)
         send(.transcriptFinal(display))
+        // A spoken veto must not wait behind the step it is meant to halt.
+        // This is checked after speaker verification, wake and aside filtering.
+        if ownerAt != nil, RequestGate.withdrawsAction(trimmed) {
+            let busy = withLock {
+                request != nil || !voiceTasks.entries.isEmpty || drainingGeneration != nil || heldFragment != nil
+            }
+            if busy { cancelCurrentRequest() }
+            withLock { clearQuestionLocked(); sealTimelineLocked(reason: "withdrawn") }
+            send(.statusText(busy ? "Stopped remaining steps. Check anything already done."
+                                 : "No action taken."))
+            return
+        }
+        if ownerAt != nil, RequestGate.deferredNavigation(trimmed) {
+            withLock { sealTimelineLocked(reason: "deferred-navigation") }
+            send(.statusText("I can’t schedule that. Ask again when you’re ready to open it."))
+            return
+        }
         // "No, click Print instead", over a question or a running plan: that
         // one ends and the new one starts, with its own confirmation.
         if withLock({ request != nil }), display != SkyfallCore.PASSWORD_REDACTION,
@@ -2016,12 +2200,25 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
         // A yes/no answer to a pending confirmation or ask is the answer,
         // not a request (round 10b item 1). Checked before the active-request
         // drop: a pending confirmation keeps its request active.
+        if let window {
+            let selection = window.role == .textEditor && window.app.bundleId == WorkflowBridge.editor.bundleId
+                && PersonalTextTask.selectionAfterSwitch(trimmed) != nil
+            guard let ownerAt, display != SkyfallCore.PASSWORD_REDACTION,
+                selection || WindowQuestion.permitted(trimmed), let epoch = liveSpeechEpoch,
+                withLock({ pendingChoice == nil && pendingAsk == nil && request == nil && heldFragment == nil
+                    && voiceTasks.entries.isEmpty && drainingGeneration == nil }),
+                submit(trimmed, previewOnly: !selection, asWritten: true, agent: nil, ownerAt: ownerAt,
+                    queueGeneration: epoch, questionWindow: window)
+            else { send(.statusText("Please repeat the question in the intended window.")); return }
+            return
+        }
         if consumeAnswer(trimmed) { return }
         if display == SkyfallCore.PASSWORD_REDACTION {
             send(.statusText("Type passwords yourself; voice is not used for password fields."))
             withLock { sealTimelineLocked(reason: "password") }
             return
         }
+        if let ownerAt, answerBrowserQuestion(trimmed, ownerAt: ownerAt) { return }
         if Recall.clear(trimmed) {
             cancelCurrentRequest()
             if let ownerAt { onOwnerRequest?(ownerAt) }
@@ -2040,7 +2237,21 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
             else { return nil }
             return ConversationalSpeech.continuation(trimmed, in: id)
         }()
-        if let ownerAt, dependency != nil || SpokenTasks.independent(trimmed) {
+        let searchAfterLaunch: ActiveRequest? = {
+            guard ownerAt != nil, dependency == nil,
+                case .search(let search) = SiteSearch.parse(trimmed), search.provider == nil,
+                let current = withLock({ request }), current.verifiedSpeechAt != nil,
+                case .open(let launch) = WebsiteRequest.parse(current.info.text),
+                let page = URL(string: launch.url), SearchProvider.current(page) != nil
+            else { return nil }
+            return current
+        }()
+        let namedSearch: Bool = {
+            guard ownerAt != nil, case .search(let search) = SiteSearch.parse(trimmed),
+                search.provider != nil, !DialogueFollow.unfinished(trimmed) else { return false }
+            return true
+        }()
+        if let ownerAt, dependency != nil || searchAfterLaunch != nil || namedSearch || SpokenTasks.independent(trimmed) {
             // Request completion may race target recognition. Commit to
             // the active job or the gap before its successor under the
             // same lock as finish(). Never overtake a reserved successor.
@@ -2055,7 +2266,9 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
                 if request == nil && drainingGeneration != epoch { return .ready }
                 guard eligible, request == nil || request === current else { return .busy }
                 if dependency != nil && current?.verifiedSpeechAt == nil { return .busy }
-                return voiceTasks.append(trimmed, at: ownerAt, dependency: dependency) ? .queued : .busy
+                if let launch = searchAfterLaunch, request !== launch { return .busy }
+                return voiceTasks.append(trimmed, at: ownerAt, dependency: dependency,
+                    followsLaunch: searchAfterLaunch != nil) ? .queued : .busy
             }
             switch disposition {
             case .queued: send(.statusText("Queued next · Say stop to cancel"))
@@ -2149,7 +2362,37 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
         }
         // "The Owala cup" is no whole request, but it is a whole answer.
         let answers = withLock { pendingChoice != nil } && namesChoice(stripped)
-        let completePage: Bool = {
+        let completeRequest: Bool = {
+            if verifiedAt != nil, NamedWindow.parse(stripped) != nil || WindowRole.request(joined) != nil
+                || WindowNavigation.Return.request(stripped) != nil || WindowRole.sequence(stripped) != nil
+                || OpenDocumentTitle.display(stripped) != nil || OpenDocumentTitle.source(stripped) != nil { return true }
+            if verifiedAt != nil, SpokenTasks.completeObservation(stripped)
+                || WindowRole.request(stripped) != nil || WindowQuestion.parse(stripped) != nil { return true }
+            if verifiedAt != nil, PersonalTextTask.readSelection(stripped) || DocumentInput.asksForPageTitle(stripped)
+                || LabelAnswer.confirmation(stripped) != nil || DocumentInput.asksForTabTopic(stripped) { return true }
+            if verifiedAt != nil, LocalText.has(#"^(?:select|highlight) "#, LocalText.request(stripped)),
+                !DialogueFollow.unfinished(stripped) || (LocalText.has(#" for me[.?!]*$"#, stripped)
+                    && PersonalTextTask.selectionAfterSwitch(stripped) != nil),
+                case .locate(_, nil) = PersonalTextTask.parse(TurnRefinement.complete(stripped), inEditor: true) {
+                return true
+            }
+            if verifiedAt != nil, let prior = withLock({ dialogue.turns.last }), prior.reply.pdfSource != nil,
+                LabelAnswer.followUp(stripped, question: prior.question, reply: prior.reply)?.mode == .calculate {
+                return true
+            }
+            if verifiedAt != nil, LocalText.has(#"\b(?:about|what|read|give|contact|who|and the|how many|check the)\b"#, stripped),
+                !DialogueFollow.unfinished(stripped), stripped.hasSuffix("?") || stripped.hasSuffix("."),
+                VisibleTotal.followUp(stripped, context: withLock { dialogue.last?.visibleTotal }) != nil
+                    || (LabelAnswer.fields(stripped) != nil && !OwnerRequest.sayingToSomeoneElse(stripped)) {
+                return true
+            }
+            if verifiedAt != nil, case .open = WebsiteRequest.parse(stripped) { return true }
+            if verifiedAt != nil, SpokenTasks.completeArithmetic(stripped) { return true }
+            if verifiedAt != nil, SpokenTasks.completeContinuation(stripped, previous: withLock({ dialogue.last })) {
+                return true
+            }
+            if verifiedAt != nil, case .search = SiteSearch.parse(stripped),
+                !DialogueFollow.unfinished(stripped) { return true }
             if verifiedAt != nil, withLock({ chain != nil }),
                 WorkflowIntent.output(WorkflowIntent.normalize(stripped)) == .note { return true }
             guard verifiedAt != nil, !DialogueFollow.unfinished(stripped),
@@ -2162,8 +2405,9 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
             return (stripped.hasSuffix("?") || stripped.hasSuffix(".")) && LocalText.tokens(stripped).count >= 5
                 && ConversationalSpeech.informationQuestion(stripped)
         }()
-        if !answers, !completePage, !correctingPage, pointerRequest(for: stripped) == nil,
-            RequestGate.isFragment(stripped) || DialogueFollow.unfinished(stripped)
+        if !answers, !completeRequest, !correctingPage, pointerRequest(for: stripped) == nil,
+            RequestGate.isFragment(stripped) || DialogueFollow.unfinished(stripped),
+            verifiedAt == nil || !GroundedLaunch.complete(stripped)
         {
             holdFragment(stripped, ownerAt: verifiedAt)
             return
@@ -2283,10 +2527,59 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
         return answerQuestion(yes: !negative)
     }
 
+    /// A dependent follow-up cannot act on the original window before
+    /// the site opens or prolong this question. A new task supersedes it.
+    private func answerBrowserQuestion(_ reply: String, ownerAt: ContinuousClock.Instant) -> Bool {
+        guard withLock({ pendingBrowser != nil }) else { return false }
+        let dependent = BrowserQuestion.needsSite(reply)
+        let candidate: (PendingBrowserQuestion, Int, Double, UInt64)? = withLock {
+            guard let posted = pendingBrowser, request == nil else { return nil }
+            guard pendingAsk == posted.words.prompt, pendingChoice == nil, heldFragment == nil,
+                voiceTasks.entries.isEmpty, drainingGeneration == nil, micEnabled, !retired
+            else { clearQuestionLocked(); return nil }
+            let value = (posted, voiceRevision, questionAskedMs, voiceTasks.generation)
+            if !dependent { clearQuestionLocked() }
+            return value
+        }
+        guard let (posted, revision, when, generation) = candidate else { return dependent }
+        if dependent {
+            let current = posted.accepts(revision: revision, heardAt: ownerAt, now: .now)
+                && !PersonalSessionGuard.locked && !isSystemPromptShowing() && !IsSecureEventInputEnabled()
+                && liveFrontAppMatches(expectedName: posted.target.appName, expectedPid: posted.target.pid)
+                && ReversibleFocus.noInput(for: (uptimeMs() - when) / 1000)
+                && posted.source.same(as: PersonalSurface(posted.target))
+            let ask = withLock {
+                guard pendingBrowser?.opened == posted.opened else { return false }
+                sealTimelineLocked(reason: "waiting for browser")
+                if !current { clearQuestionLocked() }
+                return current
+            }
+            send(.statusText(ask ? posted.words.prompt : "Please name the site and browser again."))
+            return true
+        }
+        guard let complete = posted.words.completion(reply) else { return false }
+        guard posted.accepts(revision: revision, heardAt: ownerAt, now: .now),
+            !PersonalSessionGuard.locked, !isSystemPromptShowing(), !IsSecureEventInputEnabled(),
+            liveFrontAppMatches(expectedName: posted.target.appName, expectedPid: posted.target.pid),
+            posted.source.same(as: PersonalSurface(posted.target)),
+            ReversibleFocus.noInput(for: (uptimeMs() - when) / 1000),
+            withLock({ voiceRevision == revision && request == nil && pendingAsk == nil }),
+            submit(complete, previewOnly: false, asWritten: false, agent: nil, ownerAt: ownerAt,
+                queueGeneration: generation) else {
+            send(.statusText("That request expired or the window changed. Please name the site and browser again."))
+            return true
+        }
+        return true
+    }
+
     /// "Yes" accepts what the pending ask proposed, "no" drops it, spoken or
     /// clicked. Either way the user hears back.
     @discardableResult
     public func answerQuestion(yes: Bool) -> Bool {
+        if yes, withLock({ pendingBrowser != nil && pendingAsk != nil && request == nil }) {
+            send(.statusText("Say the name of the browser."))
+            return true
+        }
         let (asked, label, choosing) = withLock { () -> (Bool, String?, Bool) in
             let state = (pendingAsk != nil && request == nil, pendingAskLabel, pendingChoice != nil)
             // "Yes" names none of the controls: that question stays open.
@@ -2316,19 +2609,32 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
 
     private func clearQuestionLocked() {
         pendingAsk = nil
+        pendingBrowser = nil
         pendingAskLabel = nil
         pendingChoice = nil
     }
 
     /// An ask's question stays pending: the next final may be its answer,
     /// not a new request (round 10b item 1).
-    private func noteQuestion(_ question: String, label: String?, goal: String, history: [String]) {
+    private func noteQuestion(_ question: String, label: String?, goal: String, history: [String],
+        browser: PendingBrowserQuestion? = nil) {
         withLock {
             questionAskedMs = uptimeMs()
             pendingAsk = question
+            pendingBrowser = browser?.words.prompt == question ? browser : nil
             pendingAskLabel = label.flatMap { question.hasPrefix("Did you mean \($0)?") ? $0 : nil }
             pendingChoice = twinLabel(inQuestion: question).map {
                 PendingChoice(label: $0, request: goal, history: history)
+            }
+        }
+        if let browser {
+            let opened = browser.opened
+            Task { [weak self] in
+                try? await Task.sleep(until: opened + PendingBrowserQuestion.lifetime, clock: .continuous)
+                guard let self else { return }
+                self.withLock {
+                    if self.pendingBrowser?.opened == opened { self.clearQuestionLocked() }
+                }
             }
         }
     }
@@ -2410,11 +2716,19 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
     private func submit(
         _ text: String, previewOnly: Bool, asWritten: Bool, agent: AgentTask?, link: DialogueFollow? = nil,
         ownerAt: ContinuousClock.Instant? = nil, queueGeneration: UInt64? = nil, uncertain: Bool = false,
-        dependency: ConversationalSpeech.Continuation? = nil
+        dependency: ConversationalSpeech.Continuation? = nil, followsLaunch: Bool = false,
+        questionWindow: WindowReference? = nil
     ) -> Bool {
         let given =
             agent == nil
             ? SkyfallCore.CustomWords.apply(text.trimmingCharacters(in: .whitespacesAndNewlines)) : text
+        // Typed requests and queued fragments can enter below the spoken
+        // veto handler. Don't give a planner a negative launch instruction
+        // as an opportunity to try a shortcut or a different action.
+        if agent == nil, !asWritten, RequestGate.vetoesNavigation(given) {
+            send(.statusText("No action taken."))
+            return false
+        }
         let correctingPage = ownerAt != nil && agent == nil && !asWritten
             && ConversationalSpeech.edit(given) != nil && withLock { chain?.webLastChange != nil }
         let corrected =
@@ -2428,12 +2742,12 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
         guard !trimmed.isEmpty else { return false }
         let eligible =
             ownerAt != nil && agent == nil && !previewOnly && !asWritten
-            && OwnerRequest.directed(
+            && (currentTableQuestion(trimmed) || OwnerRequest.directed(
                 trimmed,
                 inContext: withLock {
                     !dialogue.turns.isEmpty || followUpRecord != nil || lastItem != nil || chain != nil
                         || listedItems != nil || pendingChoice != nil
-                })
+                }))
         let pointer = asWritten || pointerRequest(for: trimmed) == nil ? nil : pointerNow()
         guard
             let (active, speculative) = withLock({ () -> (ActiveRequest, SpeculativeJob?)? in
@@ -2448,6 +2762,7 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
                     return nil
                 }
                 defer { spokenPointer = nil }
+                recentSearchScope?.correctionUntil = nil
                 let active = ActiveRequest(
                     info: RequestInfo(id: UUID().uuidString, text: trimmed),
                     previewOnly: previewOnly,
@@ -2457,8 +2772,14 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
                 )
                 active.linkedFrom = link
                 active.workflowDependency = dependency
-                if agent == nil && !asWritten && link == nil { active.originalWords = corrected }
+                active.followsLaunch = followsLaunch
+                active.questionWindow = questionWindow
+                if agent == nil && !asWritten && link == nil {
+                    active.originalWords = corrected
+                    active.preparedIntent = deliveredIntent?.match(at: ownerAt, text: corrected)
+                }
                 active.verifiedSpeechAt = ownerAt
+                if let ownerAt { active.delivery = speechTimings.last(where: { $0.0 == ownerAt })?.1 }
                 active.uncertainFragment = uncertain
                 if eligible { active.ownerRequestAt = ownerAt }
                 if pointer != nil && link == nil {
@@ -2738,7 +3059,7 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
             guard self.personalFixture || (OwnerVoice.shared.mode == .active && OwnerVoice.shared.revision == revision
                 && !PersonalSessionGuard.locked && !self.isSystemPromptShowing()),
                 self.submit(next.words, previewOnly: false, asWritten: false, agent: nil, ownerAt: next.at,
-                    queueGeneration: next.generation, dependency: next.dependency)
+                    queueGeneration: next.generation, dependency: next.dependency, followsLaunch: next.followsLaunch)
             else {
                 self.withLock {
                     if self.voiceTasks.generation == next.generation { self.voiceTasks.clear() }
@@ -2759,11 +3080,11 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
     /// timeout the chip simply keeps its name. A fixture tree or a front-app
     /// override (bench, eval) skips the capture: those runs have no Screen
     /// Recording grant.
-    private func emitTarget(_ target: TargetInfo) {
+    private func emitTarget(_ target: TargetInfo, capture: Bool = true) {
         withLock { currentTarget = target }
         send(.target(target))
         let provider = thumbnailProvider
-        guard target.pid > 0,
+        guard capture, target.pid > 0,
             provider != nil || (treeFileOverride == nil && frontAppOverride == nil)
         else { return }
         let pid = target.pid
@@ -2848,22 +3169,62 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
         } else {
             // The target chip: frontmost app, window title; the thumbnail
             // arrives as an update, off the decision path.
+            let skipCapture: Bool = {
+                guard active.agent == nil, active.choice == nil, !active.uncertainFragment,
+                    active.linkedFrom == nil, active.workflowDependency == nil, !personalFixture,
+                    active.pointer == nil, targetOverride == nil else { return false }
+                if case .open = WebsiteRequest.parse(active.info.text) { return true }
+                if case .search = SiteSearch.parse(active.info.text) { return true }
+                if active.verifiedSpeechAt != nil, WindowRole.request(active.info.text) != nil,
+                    NSWorkspace.shared.frontmostApplication?.bundleIdentifier != "com.apple.finder" { return true }
+                if active.questionWindow != nil || WindowQuestion.parse(active.info.text) != nil { return true }
+                if !active.previewOnly, VisibleTotal.parse(active.info.text) != nil
+                    || VisibleTotal.followUp(active.info.text, context: withLock({ dialogue.last?.visibleTotal })) != nil {
+                    return true
+                }
+                if PageScroll.request(active.info.text) != nil,
+                    let id = NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
+                    DocumentInput.webApps.contains(id) { return true }
+                if active.verifiedSpeechAt != nil, !active.previewOnly,
+                    let id = NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
+                    PersonalIntent.standaloneApp(active.info.text, front: id) != nil { return true }
+                return false
+            }()
             if let override = targetOverride {
                 target = override
             } else {
-                target = await TargetReader.read(excludePid: ownPid)
+                // The launcher can report success before Brave or another
+                // browser has reached the front. Observe that handoff only.
+                if skipCapture, active.verifiedSpeechAt != nil, case .search(let query) = SiteSearch.parse(active.info.text),
+                    query.provider == nil, let scope = withLock({ recentSearchScope }),
+                    !scope.provider.isEmpty, !scope.browserID.isEmpty, let origin = scope.launchSourcePID
+                {
+                    while ContinuousClock.now - scope.at < .milliseconds(1800),
+                        let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier == origin,
+                        front.bundleIdentifier != scope.browserID, !PersonalSessionGuard.locked,
+                        !isSystemPromptShowing(), !Task.isCancelled, !active.cancelled.isSet {
+                        do { try await Task.sleep(for: .milliseconds(35)) } catch { break }
+                    }
+                    if checkCancelled() { return }
+                }
+                target = await TargetReader.read(excludePid: ownPid, includeTitle: !skipCapture)
             }
-            emitTarget(target)
+            emitTarget(target, capture: !skipCapture)
             send(.statusText("Finding target…"))
             send(.progress(0.2))
             if checkCancelled() { return }
 
-            // The tree: live AX walk (own panels excluded) or a fixture file.
-            do {
-                elements = try requestTree(target: target, timings: &timings)
-            } catch {
-                fail(active, "screen walk failed (\(error))")
-                return
+            // A resolved launch or bound page move can skip the tree. All other routes
+            // still see the actual screen, including similarly named files.
+            let launch = await directLaunchDecision(active, target: target)
+            if checkCancelled() { return }
+            if launch == nil {
+                do {
+                    elements = try requestTree(target: target, timings: &timings)
+                } catch {
+                    fail(active, "screen walk failed (\(error))")
+                    return
+                }
             }
             send(
                 .stepsUpdated([
@@ -2878,7 +3239,9 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
                 ]))
 
             let frontApp = frontAppInfo(for: target)
-            if active.agent == nil, active.choice == nil,
+            if let launch {
+                decision = launch
+            } else if active.agent == nil, active.choice == nil,
                 let direct = await personalDecision(active, target: target, elements: elements)
             {
                 decision = direct
@@ -2949,6 +3312,13 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
             default: break
             }
         }
+        // An unresolved request to return to another app cannot authorize
+        // pressing a control in the current document. Keep this check both
+        // before the proposal and at the final post boundary.
+        if active.agent == nil, active.withLock({ $0.managed == nil }), !personalFixture,
+            decision.actions.contains(where: { WindowNavigation.unrelatedInput($0, request: active.info.text) }) {
+            decision = personalStop(active.info.text, WindowNavigation.clarify)
+        }
         // "open Mail and quit" is flagged for its ⌘Q. The live plan asks when it
         // gets to that step, so it does not ask about opening the app too.
         if canAct, !active.previewOnly, case .open? = decision.actions.first {
@@ -2997,7 +3367,7 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
         if case .ask(let question)? = decision.actions.first {
             noteQuestion(
                 question, label: decision.element?.label, goal: active.goal,
-                history: active.choice?.history ?? []
+                history: active.choice?.history ?? [], browser: active.withLock { $0.browserQuestion }
             )
         }
 
@@ -3806,7 +4176,7 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
                 }
                 return .done
             }
-            if state.count >= LIVE_MAX_ACTIONS_PER_REQUEST {
+            if !active.extendsVoiceGoal && state.count >= LIVE_MAX_ACTIONS_PER_REQUEST {
                 return .rateLimited
             }
             let plan = active.withLock { $0.plan }
@@ -3973,7 +4343,12 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
             }
             let beforeCount = probe.notificationCount
             let postedAt = LiveClock.nowMs()
+            let beganExecution = uptimeMs()
             let result = await performLiveAction(action, active: active, generation: generation)
+            if result.ok, let time = active.withLock({ $0.delivery }) {
+                active.withLock { $0.delivery = nil }
+                liveVoiceTimingHook?(time.metrics(start: beganExecution, returned: uptimeMs()))
+            }
             if result.interrupted {
                 let after = active.withLock {
                     (paused: $0.paused, cancelled: $0.cancelled.isSet, generation: $0.executionGeneration)
@@ -3985,6 +4360,9 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
                 $0.planIndex = index + 1
                 $0.actionCount += 1
                 $0.performedSummaries.append(livePerformedSummary(action))
+                if $0.extendsVoiceGoal && $0.performedSummaries.count > 64 {
+                    $0.performedSummaries.removeFirst($0.performedSummaries.count - 64)
+                }
                 $0.lastActionSignature = liveActionSignature(action)
                 $0.lastAction = action
                 $0.lastStepChanged = nil
@@ -4017,11 +4395,41 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
             offerUndo(after: action, active: active, appName: expectedName)
             liveEventPostedHook?(action, index, active.withLock { $0.actionCount })
 
+            if case .openURL = action, let search = active.withLock({ $0.boundSearch }),
+                !personalFixture, liveURLOpener == nil {
+                let result = await verifySearchLanding(search, active: active, generation: generation,
+                    browserID: permissionApp(for: action, expectedName: expectedName, expectedPid: expectedPid)?.bundleId)
+                if let result {
+                    logLiveAction(action, active: active, appName: expectedName, result: "unverified", confirmed: confirmed)
+                    return result
+                }
+                active.withLock { $0.lastStepChanged = true }
+                logLiveAction(action, active: active, appName: expectedName, result: "search URL verified", confirmed: confirmed)
+                continue
+            }
+
+            // A standalone site launch may switch from an editor to
+            // a browser. The editor's AX observer cannot acknowledge a
+            // different process. Only wait on it until the browser arrives.
+            let website: SearchScope? = {
+                guard !personalFixture, liveURLOpener == nil, liveAppOpener == nil,
+                    case .openURL(let raw, _) = action, let requested = URL(string: raw),
+                    let scope = withLock({ recentSearchScope }), !scope.provider.isEmpty,
+                    scope.accepts(requested, app: scope.browserID, now: .now),
+                    DocumentInput.webApps.contains(scope.browserID),
+                    active.withLock({ state in
+                        state.verifiedSpeechAt != nil && state.agent == nil && state.plan.count == 1
+                            && state.decision?.note == "personal.website" && state.boundSearch == nil
+                            && state.continuationText == nil && state.followOnCompletion == nil
+                            && state.workflowDependency == nil && state.managed == nil && state.choice == nil
+                    }) else { return nil }
+                return scope
+            }()
             let settle = await waitForSettle(
                 active, generation: generation, probe: probe,
                 notificationsBefore: beforeCount, postedAt: postedAt,
                 betweenKeys: isCharacterKey(action) && isCharacterKey(nextAction),
-                pagePid: pagePid
+                pagePid: pagePid, website: website
             )
             switch settle {
             case .interrupted(let ackMs):
@@ -4059,6 +4467,74 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
                 )
             }
         }
+    }
+
+    /// Verify the visible address, never issue a second search on a timeout.
+    /// The microphone can still interrupt this request while the site loads.
+    private func verifySearchLanding(_ search: BoundSiteSearch, active: ActiveRequest, generation: Int,
+        browserID: String?) async -> LiveRunOutcome? {
+        let unverified = LiveRunOutcome.blocked("I opened the search but couldn't verify its address. Check the browser.")
+        guard let id = search.browserID ?? browserID, DocumentInput.webApps.contains(id) else { return unverified }
+        // Slow sites can take several seconds to replace their AX web area.
+        // The first matching sample returns immediately. Never repeat the request.
+        let started = ContinuousClock.now
+        let usualDeadline = started + .milliseconds(Int(max(20000, pageLoadTimeoutMs)))
+        let loadDeadline = usualDeadline + .seconds(20)
+        var reportedWait = false
+        let source = active.withLock { $0.boundFront?.pid }
+        var arrived: Int32?
+        var delay = 35
+        func interruption() -> LiveRunOutcome? {
+            active.withLock { state in
+                if state.cancelled.isSet || Task.isCancelled { return .stopped }
+                if state.paused { return .paused }
+                if state.executionGeneration != generation { return .superseded }
+                return nil
+            }
+        }
+        repeat {
+            if let halt = interruption() { return halt }
+            guard !PersonalSessionGuard.locked, !isSystemPromptShowing(),
+                let front = NSWorkspace.shared.frontmostApplication else { return unverified }
+            let pid = front.processIdentifier
+            if front.bundleIdentifier == id {
+                guard arrived == nil || arrived == pid, search.page == nil || pid == source,
+                    !liveSettings.isBlocked(bundleId: id, name: front.localizedName ?? "") else { return unverified }
+                arrived = pid
+                let visible = PersonalSurface(TargetInfo(appName: front.localizedName ?? "", pid: pid))
+                guard !visible.dialog else { return unverified }
+                if let (url, tab) = DocumentInput.frontPage(visible), search.matchesResults(url),
+                    NSWorkspace.shared.frontmostApplication?.processIdentifier == pid {
+                    if let halt = interruption() { return halt }
+                    withLock {
+                        if request === active, !active.cancelled.isSet,
+                            recentSearchScope?.accepts(url, app: id, now: .now) == true {
+                            recentSearchScope?.resultTab = tab
+                            recentSearchScope?.resultLocation = SearchScope.resultIdentity(url)
+                            if active.verifiedSpeechAt != nil {
+                                recentSearchScope?.correctionUntil = .now + SearchScope.correctionWindow
+                            }
+                        }
+                    }
+                    return nil
+                }
+                // AXDocument can show the exact requested address long
+                // before Chromium exposes its page. This buys more time
+                // only. It can never prove success or release a queued step.
+                if ContinuousClock.now >= usualDeadline {
+                    guard let loading = visible.document, search.matchesResults(loading) else { return unverified }
+                }
+                if !reportedWait, ContinuousClock.now - started >= .seconds(2) {
+                    reportedWait = true
+                    send(.statusText("Waiting for the search results to load… Say stop to cancel."))
+                }
+            } else if arrived != nil || pid != source || ContinuousClock.now >= usualDeadline {
+                return unverified
+            }
+            do { try await Task.sleep(for: .milliseconds(delay)) } catch { return .stopped }
+            delay = min(200, delay * 2)
+        } while ContinuousClock.now < loadDeadline
+        return unverified
     }
 
     /// The browser an agent's address was opened in, when another app is in
@@ -4123,8 +4599,22 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
     /// whose next page is waited for, too.
     private func waitForSettle(
         _ active: ActiveRequest, generation: Int, probe: LiveScreenProbe,
-        notificationsBefore: Int, postedAt: Double, betweenKeys: Bool, pagePid: pid_t? = nil
+        notificationsBefore: Int, postedAt: Double, betweenKeys: Bool, pagePid: pid_t? = nil,
+        website: SearchScope? = nil
     ) async -> LiveSettleOutcome {
+        let immediateProof = active.withLock { request -> Bool in
+            guard request.agent == nil, let work = request.managed else { return false }
+            switch work.proof {
+            case .found, .pdfSelection: return true
+            case .application: return request.boundWindow != nil
+            default: return false
+            }
+        }
+        if !personalFixture, active.isSingleVoiceLaunch || immediateProof {
+            // Don't pay for a generic quiet period before checking whether
+            // the correct app is already in front. No acknowledgement is invented.
+            return .settled(ackMs: nil, notifications: 0)
+        }
         // Native page controls and exact-window returns have an independent
         // postcondition loop in advancePersonal. Start polling that proof
         // promptly even if the browser didn't send an AX notification.
@@ -4170,6 +4660,13 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
             }
             if state.generation != generation || state.paused || state.cancelled {
                 return .interrupted(ackMs: ackMs)
+            }
+            if let website, let front = NSWorkspace.shared.frontmostApplication,
+                website.browserArrived(pid: front.processIdentifier, app: front.bundleIdentifier, now: .now),
+                !PersonalSessionGuard.locked, !isSystemPromptShowing() {
+                // This only ends the generic settle wait. A follow-up
+                // still verifies the current window, tab and site afresh.
+                return .settled(ackMs: ackMs, notifications: seen - notificationsBefore)
             }
             if let firstAckAt {
                 let rested =
@@ -4382,7 +4879,7 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
             return LivePostResult(ok: false, message: refusal)
         }
         if let reason = personalGuard(
-            action, active: active, expectedName: active.withLock({ $0.expectedAppName ?? "" }), pid: pid)
+            action, active: active, expectedName: active.withLock({ $0.expectedAppName ?? "" }), pid: pid, posting: true)
         {
             return LivePostResult(ok: false, message: reason)
         }
@@ -4460,6 +4957,12 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
                         ok: false, message: "The new document wasn't blank and focused. I stopped.")
                 }
                 return LivePostResult(ok: true, message: "entered in fresh document")
+            case .pdfSelection(let item):
+                guard liveAX, case .highlight(let label, _, _, _, _) = action, label == item.label,
+                    item.select(on: surface, safe: goesOn) else {
+                    return LivePostResult(ok: false, message: "Preview didn't accept that selection. No keys were sent.")
+                }
+                return LivePostResult(ok: true, message: "selected in Preview")
             case .found(let text, let revision):
                 guard liveAX, case .highlight = action, goesOn(),
                     PersonalTextTask.select(text, revision: revision, surface: surface)
@@ -4642,6 +5145,16 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
             {
                 return refusal
             }
+            if let (url, page) = active.withLock({ $0.scrollPage }) {
+                guard let expectedName = active.withLock({ $0.expectedAppName }) else { return .interrupted }
+                let current = PersonalSurface(TargetInfo(appName: expectedName, pid: pid))
+                guard let point, active.withLock({ $0.boundFront })?.same(as: current) == true,
+                    !current.dialog, let (now, anchor) = DocumentInput.frontPage(current),
+                    now == url, page == anchor, PageScroll.covers(point, in: page, pid: pid),
+                    liveFrontAppMatches(expectedName: expectedName, expectedPid: pid),
+                    !PersonalSessionGuard.locked, !isSystemPromptShowing(), goesOn()
+                else { return .interrupted }
+            }
             input.scroll(direction: direction, amount: max(1, amount), at: point)
             withLock { lastScrollMemory = (direction, amount) }
             return LivePostResult(ok: true, message: "scrolled")
@@ -4706,7 +5219,14 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
             return LivePostResult(ok: true, message: "drawn")
         case .open(let app):
             let opened: LiveOpenedApp
-            if let opener = liveAppOpener {
+            if let binding = active.withLock({ $0.boundWindow }) {
+                guard binding.app == app, binding.current(), goesOn(),
+                    !PersonalSessionGuard.locked, !isSystemPromptShowing(),
+                    let process = NSRunningApplication(processIdentifier: binding.pid),
+                    process.bundleIdentifier == app.bundleId, process.activate(options: [])
+                else { return .interrupted }
+                opened = LiveOpenedApp(ok: true, pid: binding.pid)
+            } else if let opener = liveAppOpener {
                 opened = await opener(app)
             } else {
                 opened = await openApplication(app)
@@ -4718,10 +5238,12 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
                 }
                 if screenProbeOverride == nil, let openedPid = opened.pid, openedPid > 0 {
                     treeFreshness.observeApp(pid_t(openedPid))
-                    _ = AXActions.waitForWindow(
-                        pid: pid_t(openedPid),
-                        cancelled: { active.cancelled.isSet }
-                    )
+                    // For one direct launch, advancePersonal checks the exact
+                    // foreground bundle and PID. Other workflows may require a
+                    // window for the next action, so keep their existing wait.
+                    if !active.isSingleVoiceLaunch {
+                        _ = AXActions.waitForWindow(pid: pid_t(openedPid), cancelled: { active.cancelled.isSet })
+                    }
                 }
             }
             return LivePostResult(
@@ -4729,7 +5251,11 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
                 message: opened.message.isEmpty ? "open \(app.name)" : opened.message
             )
         case .openURL(let url, let browser):
-            if let browser {
+            // NSWorkspace can activate the chosen app and open the URL in
+            // one request. No blank window or AX window polling is required.
+            let direct = active.agent == nil && !personalFixture && liveAppOpener == nil && liveURLOpener == nil
+                && active.withLock { $0.decision?.note == "personal.website" || $0.boundSearch != nil }
+            if let browser, !direct {
                 let opened =
                     liveAppOpener != nil
                     ? await liveAppOpener!(browser) : await openApplication(browser, reopen: false)
@@ -4744,7 +5270,7 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
                 }
             }
             guard let parsed = URL(string: url) else {
-                return LivePostResult(ok: false, message: "could not open \(url)")
+                return LivePostResult(ok: false, message: "Invalid address.")
             }
             // Starting the browser took its time.
             guard goesOn() else { return .interrupted }
@@ -4753,6 +5279,16 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
                 ok = opener(parsed, browser)
             } else {
                 ok = await openAddress(parsed, in: browser)
+            }
+            if ok && direct {
+                let id = browser?.bundleId ?? NSWorkspace.shared.urlForApplication(toOpen: parsed)
+                    .flatMap { Bundle(url: $0)?.bundleIdentifier }
+                let scope = SearchScope(provider: SearchProvider.current(parsed) ?? "", browserID: id ?? "", at: .now,
+                    launchSourcePID: pid)
+                withLock { if request === active && !active.cancelled.isSet { recentSearchScope = scope } }
+            }
+            if active.withLock({ $0.boundSearch != nil }) {
+                return LivePostResult(ok: ok, message: ok ? "Opened search." : "Couldn't open the search.")
             }
             if ok, active.agent != nil, liveURLOpener == nil { await followBrowser(action, active: active) }
             let place = browser.map { " in \($0.name)" } ?? ""
@@ -4786,14 +5322,25 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
     /// Pass false when the caller opens a window itself, as a web address
     /// does: the app would make an empty one first.
     private func openApplication(_ app: AppRef, reopen: Bool = true) async -> LiveOpenedApp {
-        if let running = NSWorkspace.shared.runningApplications.first(where: {
-            $0.bundleIdentifier == app.bundleId
-        }) {
+        let instances = NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleId)
+        if let running = instances.first {
             // AppKit activation must run on the main thread: this path is
             // invoked from a detached task, and activating off the main
             // thread is flaky and can silently fail to switch apps.
             let activate: @Sendable () async -> Bool = {
                 await MainActor.run { running.activate(options: [.activateAllWindows]) }
+            }
+            // Reopening a window the user just returned to can create a
+            // duplicate or let a different instance take the correction.
+            // A visible single-window app only needs a focus switch.
+            if reopen, instances.count == 1, let path = app.url,
+                running.bundleURL?.standardizedFileURL.path == URL(fileURLWithPath: path).standardizedFileURL.path {
+                let ready = await MainActor.run {
+                    guard ReversibleFocus.window(running, single: true) != nil else { return false }
+                    return NSWorkspace.shared.frontmostApplication?.processIdentifier == running.processIdentifier
+                        || running.activate(options: [])
+                }
+                if ready { return LiveOpenedApp(ok: true, pid: running.processIdentifier, message: "activated") }
             }
             if !reopen, await activate() {
                 return LiveOpenedApp(ok: true, pid: running.processIdentifier, message: "activated")
@@ -4849,6 +5396,11 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
         _ action: PlannedAction, active: ActiveRequest, appName: String?, result: String,
         confirmed: ActionLogEntry.Confirmation?
     ) {
+        if active.withLock({ $0.boundSearch != nil }) {
+            actionLog.record(ActionLogEntry(request: "Search website", action: "Open site search",
+                target: nil, app: appName, result: result, confirmed: confirmed))
+            return
+        }
         switch action {
         case .answer, .decline, .ask: return
         default: break
@@ -5005,7 +5557,18 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
         else { return .blocked("I could not plan the next step.") }
 
         func act(_ action: PlannedAction, on element: Element? = nil) -> LiveNextStep {
-            .act(
+            if active.extendsVoiceGoal {
+                let surface = VoiceProgress.surface(pid: screen.target.pid, elements: screen.elements)
+                let key = liveActionSignature(action).hashValue
+                let progresses = active.withLock { state in
+                    let last = state.lastStepChanged
+                    return state.progress.advance(screen: surface, action: key, lastChanged: last)
+                }
+                guard progresses else {
+                    return .blocked("The same steps aren't making progress. Please check the current window.")
+                }
+            }
+            return .act(
                 Decision(
                     task: goal, stage: .model, element: element, p: planned.p,
                     // A risky control the user never named waits for a click on
@@ -5280,9 +5843,55 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
         try await startVoiceSession()
     }
 
-    /// Load the language model in the background (round 11, section D): the
-    /// app calls this when listening starts, so the first request after a
-    /// fresh launch finds the model already there.
+    /// Only spare capacity can score an uncommitted launch. Don't start the
+    /// model or take the lane from a pending action. No screen data enters
+    /// the model, and no task, timer or conversation is created here.
+    private func scoreIfIdle(_ words: String) -> SpokenIntent? {
+        guard !Task.isCancelled, liveSpeechEpoch != nil, !personalFixture,
+            withLock({ preparedListener && request == nil && pendingChoice == nil && pendingAsk == nil
+                && heldFragment == nil && voiceTasks.entries.isEmpty }),
+            LocalInterpretation.candidate(words), GroundedLaunch.extract(words) != nil,
+            !SpokenTasks.independent(words), modelWork.try() else { return nil }
+        defer { modelWork.unlock() }
+        guard !Task.isCancelled, liveSpeechEpoch != nil,
+            let model = withLock({ request == nil && !retired ? warmedModel : nil }) else { return nil }
+        return try? SpokenIntent.classify(words, model: model)
+    }
+
+    /// Creating an FFI worker by itself does not load a single weight.
+    /// Only warm a real, successfully started listener, never a paused
+    /// menu-bar session, failed mic start or the enrollment dialog.
+    private var preparingListener = false
+    private var preparedListener = false
+    private func prewarmForListening() {
+        guard !personalFixture, modelOverride == nil else { return }
+        let proceed = withLock { () -> Bool in
+            guard !retired, micEnabled, mic != nil, !preparingListener, !preparedListener else { return false }
+            preparingListener = true
+            return true
+        }
+        guard proceed else { return }
+        AppIndex.prewarm()
+        Task.detached(priority: .utility) { [weak self] in
+            guard let self else { return }
+            defer { self.withLock { self.preparingListener = false } }
+            guard await MainActor.run(body: { OwnerVoice.shared.mode == .active }),
+                self.withLock({ !self.retired && self.micEnabled && self.mic != nil }),
+                let model = await self.readyModel() else { return }
+            self.modelWork.withLock {
+                guard self.withLock({ !self.retired && self.micEnabled && self.request == nil }),
+                    (try? model.ensureReady()) != nil else { return }
+                self.withLock { self.preparedListener = true }
+                // Warm the immutable classification prefix without user
+                // speech. Skip if a request arrived while the engine loaded.
+                if self.withLock({ !self.retired && self.micEnabled && self.request == nil }) {
+                    _ = try? SpokenIntent.classify("No action requested.", model: model)
+                }
+            }
+        }
+    }
+
+    /// Allocate the worker. Typed requests also use this on demand.
     public func warmModel() {
         let root = modelsRoot
         let started = withLock { () -> Bool in
@@ -5321,6 +5930,9 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
     /// loading - tearing down inside process exit raced it and aborted
     /// (Abort trap: 6).
     public func finishWarming() async {
+        while withLock({ preparingListener }) {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
         // The native model joins its inference thread on deinit. Let go of
         // the last reference after leaving the session lock.
         let model = await warmedModelOrWaiting()
@@ -5363,6 +5975,15 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
     private var followUpRecord: FollowUpRecord?
     private var lastItem: PersonalReference?
     private var dialogue = Dialogue()
+    private var visitedWindows = [WindowNavigation.Visit]()
+    private struct SpokenSwitch {
+        let id: String
+        let pid: pid_t
+        let window: AXRef
+        let at: Double
+        let issued: ContinuousClock.Instant
+    }
+    private var lastSpokenSwitch: SpokenSwitch?
     private var chain: WorkflowBridge?
     private var listedItems: FinderDialogue?
     private var expiryTask: Task<Void, Never>?
@@ -5418,6 +6039,8 @@ public final class RealSession: SessionDriver, @unchecked Sendable {
             lastSpeakingMs = 0
             speechBuffered = false
             timeline = nil
+            speechTimings.removeAll()
+            recentSearchScope = nil
             audioSamplesProcessed = 0
             lastPartialText = nil
             samePartialCount = 0
@@ -5531,7 +6154,11 @@ extension RealSession {
     private func clearPersonalState() {
         withLock {
             voiceTasks.clear()
+            recentSearchScope = nil
             dialogue.clear()
+            speechTimings.removeAll()
+            visitedWindows.removeAll()
+            lastSpokenSwitch = nil
             dialogueSurface = nil
             followUpRecord = nil
             lastItem = nil
@@ -5549,11 +6176,43 @@ extension RealSession {
         }
     }
     private func completePersonalTurn(_ active: ActiveRequest, status: ResponseStatus) {
+        withLock { lastSpokenSwitch = nil }
         guard active.agent == nil else { return }
         let (reply, decision, source) = active.withLock { ($0.pendingReply, $0.decision, $0.boundFront) }
         guard status == .completed, !active.cancelled.isSet else {
             clearPersonalState()
             return
+        }
+        let existing = active.withLock { $0.confirmedForeground }
+        if !personalFixture, canAct, !active.previewOnly, let issued = active.verifiedSpeechAt,
+            active.withLock({ $0.resolved }),
+            let app = ReversibleFocus.candidate(active.info.text),
+            let front = NSWorkspace.shared.frontmostApplication, front.bundleIdentifier == app.bundleId,
+            let window = ReversibleFocus.window(front, single: true),
+            (existing == nil && decision?.note == "personal.application")
+                || (existing?.app == app && existing?.surface.pid == front.processIdentifier
+                    && existing?.surface.window?.isSame(as: window) == true) {
+            let receipt = SpokenSwitch(id: app.bundleId, pid: front.processIdentifier, window: window,
+                at: personalNow, issued: issued)
+            withLock {
+                if !retired && micEnabled && request == nil && !active.cancelled.isSet { lastSpokenSwitch = receipt }
+            }
+        }
+        if !personalFixture, !active.previewOnly, active.verifiedSpeechAt != nil,
+            !PersonalSessionGuard.locked, !isSystemPromptShowing(), !IsSecureEventInputEnabled(),
+            let front = NSWorkspace.shared.frontmostApplication, let id = front.bundleIdentifier,
+            let opened = active.withLock({ $0.boundWindow?.app }) ?? ReversibleFocus.candidate(active.info.text),
+            opened.bundleId == id, !liveSettings.isBlocked(bundleId: id, name: opened.name),
+            isAllowed(AppPermissionRequest(bundleId: id, name: opened.name), active: active),
+            let role = WindowRole.allCases.first(where: { $0.runningApp() == opened }),
+            let bound = role.bind(opened), bound.pid == front.processIdentifier,
+            let visit = WindowNavigation.Visit(bound, at: personalNow, from: source) {
+            withLock {
+                guard !retired, micEnabled, !active.cancelled.isSet else { return }
+                visitedWindows.removeAll { $0.window.app == opened || visit.at - $0.at > 600 }
+                visitedWindows.append(visit)
+                if visitedWindows.count > 12 { visitedWindows.removeFirst() }
+            }
         }
         let choices = active.withLock { $0.itemChoices }
         let completed = active.previewOnly ? nil : active.withLock { $0.pendingBridge }
@@ -5572,6 +6231,7 @@ extension RealSession {
                     guard !Task.isCancelled, self.privacyEpoch == epoch else { return }
                     self.dialogue.clear()
                     self.dialogueSurface = nil
+                    self.visitedWindows.removeAll()
                     self.lastItem = nil
                     self.listedItems = nil
                     self.oldTargetSurface = nil
@@ -5698,7 +6358,7 @@ extension RealSession {
     }
     private func personalAnswer(
         _ question: String, active: ActiveRequest, target: TargetInfo, elements: [Element],
-        surface: PersonalSurface, requireBody: Bool = false
+        surface: PersonalSurface, requireBody: Bool = false, boundFile: DocumentInput? = nil
     ) async -> Decision {
         func stop(_ why: String) -> Decision { personalStop(question, why) }
         let fixture = personalFixture
@@ -5718,7 +6378,7 @@ extension RealSession {
         let document =
             fixture
             ? elements.first(where: { $0.role == "AXTextArea" })?.label
-            : AnswerContext.documentText(elements, inWindow: surface.window)
+            : boundFile?.text ?? AnswerContext.documentText(elements, inWindow: surface.window)
         var selection: String?
         if !fixture, app == "com.apple.TextEdit",
             LocalText.has(
@@ -5757,7 +6417,8 @@ extension RealSession {
                 history = restored
             }
         }
-        if history.turns.isEmpty && Dialogue.followOnly(question) && !Dialogue.isReplay(question) {
+        if history.turns.isEmpty && Dialogue.followOnly(question) && !Dialogue.isReplay(question)
+            && !(document != nil && selection == nil && LabelAnswer.exactOnly(question)) {
             return stop("I don't have that context in this window. Ask the full question once.")
         }
         // Secure fields, controls in other windows and dialogs don't enter the reading context.
@@ -5784,7 +6445,12 @@ extension RealSession {
         var q = LocalQuestion(question, text: body, history: history)
         let epoch = withLock { privacyEpoch }
         let answer: Dialogue.Reply
-        if let direct = q.direct() {
+        if LabelAnswer.exactOnly(question), selection == nil, document != nil {
+            guard let exact = LabelAnswer.find(question, in: body) else {
+                return stop("I couldn't verify that exact field in this document.")
+            }
+            answer = exact
+        } else if let direct = q.direct() {
             answer = direct
         } else {
             send(.statusText("Reading on this Mac…"))
@@ -5813,24 +6479,45 @@ extension RealSession {
             }
             answer = Dialogue.Reply(t)
         }
+        func documentCurrent() -> Bool {
+            if let boundFile {
+                guard let rev = boundFile.revision, surface.shows(rev.id.file) else { return false }
+                return rev.current && WorkflowBridge.noEdits(surface)
+            }
+            return document == nil || AnswerContext.documentText(elements, inWindow: surface.window) == document
+        }
         guard !active.cancelled.isSet, epoch == withLock({ privacyEpoch }),
             fixture
                 || (!PersonalSessionGuard.locked
                     && liveFrontAppMatches(expectedName: target.appName, expectedPid: target.pid)
                     && surface.same(as: PersonalSurface(target))
-                    && (document == nil
-                        || AnswerContext.documentText(elements, inWindow: surface.window) == document)
+                    && documentCurrent()
                     && (selection == nil || PersonalTextTask.selection(surface) == selection))
         else {
             return stop("The document or window changed. Please ask again.")
         }
-        return personalReply(active, question: question, reply: answer, scope: scope, surface: surface)
+        var checked = answer
+        if let doc = boundFile, !active.previewOnly, !doc.scanned, !doc.uncertain, doc.valid,
+            app == WorkflowBridge.viewer.bundleId, let exact = LabelAnswer.find(question, in: doc.text),
+            exact.text == answer.text, exact.code == answer.code, !scope.isEmpty {
+            checked.pdfSource = doc.revision
+        }
+        return personalReply(active, question: question, reply: checked, scope: scope, surface: surface)
     }
-    private func personalGuard(_ action: PlannedAction, active: ActiveRequest, expectedName: String, pid: Int32)
+    private func personalGuard(_ action: PlannedAction, active: ActiveRequest, expectedName: String, pid: Int32,
+        posting: Bool = false)
         -> String?
     {
         if !personalFixture && PersonalSessionGuard.locked { return "The Mac is locked or inactive." }
         let (work, command, source) = active.withLock { ($0.managed, $0.info.text, $0.boundFront) }
+        if active.agent == nil, work == nil, !personalFixture,
+            WindowNavigation.unrelatedInput(action, request: command) { return WindowNavigation.clarify }
+        if let binding = active.withLock({ $0.boundWindow }), case .open(let app) = action {
+            guard app == binding.app, binding.current(), !isSystemPromptShowing(),
+                !liveSettings.isBlocked(bundleId: app.bundleId, name: app.name),
+                isAllowed(AppPermissionRequest(bundleId: app.bundleId, name: app.name), active: active)
+            else { return WindowNavigation.clarify }
+        }
         if let work {
             if let dest = work.destination, liveSettings.isBlocked(bundleId: dest.bundleId, name: dest.name) {
                 return Self.blockedMessage(dest.name)
@@ -5852,6 +6539,16 @@ extension RealSession {
             if case .calc = work.proof, bundleIdentifier(pid: pid) != "com.apple.calculator" {
                 return "Calculator is no longer active."
             }
+            if case .pdfSelection(let item) = work.proof {
+                let viewer = WorkflowBridge.viewer
+                guard case .highlight(let label, _, _, _, _) = action, label == item.label,
+                    pid == item.owner.pid, !personalFixture, !active.previewOnly, active.agent == nil,
+                    !isSystemPromptShowing(), !IsSecureEventInputEnabled(),
+                    !liveSettings.isBlocked(bundleId: viewer.bundleId, name: viewer.name),
+                    isAllowed(AppPermissionRequest(bundleId: viewer.bundleId, name: viewer.name), active: active),
+                    item.valid(on: PersonalSurface(TargetInfo(appName: expectedName, pid: pid)))
+                else { return "The PDF, front window or selection changed." }
+            }
             if case .found = work.proof {
                 let app = AppPermissionRequest(bundleId: "com.apple.TextEdit", name: "TextEdit")
                 if liveSettings.isBlocked(bundleId: app.bundleId, name: app.name) || !isAllowed(app, active: active)
@@ -5865,11 +6562,22 @@ extension RealSession {
         if active.agent == nil {
             switch action {
             case .open(let app):
-                if !PersonalIntent.names(app, in: command) {
+                if let binding = active.withLock({ $0.boundWindow }) {
+                    guard (WindowRole.request(command) ?? WindowQuestion.parse(command)?.role) == binding.role
+                            || NamedWindow.parse(command)?.verifies(binding) == true,
+                        binding.app == app, binding.current()
+                    else { return "The requested window changed. Please name the app." }
+                } else if !PersonalIntent.names(app, in: command) {
                     return "Say the exact app name in a separate command."
                 }
             case .openURL(let url, let browser):
-                if active.withLock({ $0.decision?.note == "personal.website" }) {
+                if active.withLock({ $0.decision?.note == "personal.search" }) {
+                    guard let binding = active.withLock({ $0.boundSearch }),
+                        binding.destination == url, binding.browserID == browser?.bundleId,
+                        binding.matches(command),
+                        !posting || binding.stillValid(on: source), !isSystemPromptShowing()
+                    else { return "The search target changed. Please name the site again." }
+                } else if active.withLock({ $0.decision?.note == "personal.website" }) {
                     var destination = active.withLock { $0.interpretedSite }
                     if case .open(let original) = WebsiteRequest.parse(command) { destination = original }
                     guard let explicit = destination,
@@ -5918,13 +6626,19 @@ extension RealSession {
             let surface = active.withLock({ $0.boundFront }), !surface.dialog
         else { return nil }
         active.triedInterpretation = true
+        let allowScore = !active.uncertainFragment && active.pointer == nil
+            && active.linkedFrom == nil && active.workflowDependency == nil
         guard let model = await readyModel(), !active.cancelled.isSet,
-            let result = try? modelWork.withLock({ try model.generate(LocalInterpretation.prompt(words), maxTokens: 50) }),
+            let proposal = modelWork.withLock({
+                LocalInterpretation.interpret(words, model: model, allowScore: allowScore,
+                    prepared: active.preparedIntent) {
+                    active.cancelled.isSet || Task.isCancelled
+                }
+            }),
             !active.cancelled.isSet, withLock({ !retired && request === active }),
             personalFixture || (!PersonalSessionGuard.locked && !isSystemPromptShowing()
                 && liveFrontAppMatches(expectedName: target.appName, expectedPid: target.pid)
-                && surface.same(as: PersonalSurface(target))),
-            let proposal = LocalInterpretation.resolve(result, for: words)
+                && surface.same(as: PersonalSurface(target)))
         else { return nil }
         // A validated model interpretation also counts as a directed request.
         withLock { if !active.previewOnly { active.ownerRequestAt = active.verifiedSpeechAt } }
@@ -5954,6 +6668,611 @@ extension RealSession {
             return await personalAnswer(words, active: active, target: target, elements: elements,
                 surface: surface, requireBody: true)
         }
+    }
+
+    private func allowsReadout(_ epoch: UInt64, id: String, name: String) -> Bool {
+        guard !Task.isCancelled, !personalFixture, targetOverride == nil, liveSpeechEpoch == epoch,
+            agentBox.value == nil, !confirmAppLaunches, !confirmRoutineActions, actingPolicy.actsEverywhere,
+            !liveSettings.isBlocked(bundleId: id, name: name), !PersonalSessionGuard.locked,
+            !isSystemPromptShowing(), !IsSecureEventInputEnabled() else { return false }
+        return withLock {
+            request == nil && drainingGeneration == nil && voiceTasks.entries.isEmpty
+                && heldFragment == nil && pendingAsk == nil && pendingChoice == nil && voiceCheckFinals == nil
+        }
+    }
+
+    /// The sole output of this path is a short, expiring caption. It
+    /// cannot reset the timer, queue a task or read another application's
+    /// document to try to satisfy a question about the foreground.
+    @MainActor private func readWhileListening(_ query: Readout) async -> String? {
+        let start = personalNow
+        guard let epoch = liveSpeechEpoch, let app = NSWorkspace.shared.frontmostApplication,
+            let id = app.bundleIdentifier, let name = app.localizedName, id != Bundle.main.bundleIdentifier,
+            id != "com.apple.finder", case .user = heardWhileReplying(query.words) else { return nil }
+        let pid = app.processIdentifier
+        func safe() -> Bool {
+            allowsReadout(epoch, id: id, name: name) && OwnerVoice.shared.mode == .active
+                && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid && !app.isTerminated
+                && ReversibleFocus.noInput(for: max(0.16, personalNow - start))
+                && SkyfallCore.focusedField(pid: pid)?.secure != true
+        }
+        guard safe() else { return nil }
+        let target = TargetInfo(appName: name, pid: pid)
+        let source = PersonalSurface(target)
+        guard !source.dialog, source.window != nil else { return nil }
+        guard safe(), source.same(as: PersonalSurface(target)) else { return nil }
+        return query.result
+    }
+
+    /// Some document apps expose only the toolbar to AX. Read twice on
+    /// demand, overlapping the second capture with the first local scan.
+    /// Keep checking the same document, window, permissions and focus.
+    private func readTwice<T: Sendable>(_ bound: WindowReference, active: ActiveRequest, target: TargetInfo,
+        scan: @escaping @Sendable (CGImage) async -> T?) async -> (T?, T?, PersonalSurface)? {
+        let app = bound.app
+        let permission = AppPermissionRequest(bundleId: app.bundleId, name: app.name)
+        func safe() -> Bool {
+            return !active.cancelled.isSet && isAllowed(permission, active: active)
+                && !Task.isCancelled && !PersonalSessionGuard.locked
+                && !liveSettings.isBlocked(bundleId: app.bundleId, name: app.name)
+                && !isSystemPromptShowing() && !IsSecureEventInputEnabled()
+                && liveFrontAppMatches(expectedName: target.appName, expectedPid: target.pid)
+                && SkyfallCore.focusedField(pid: target.pid)?.secure != true
+        }
+        guard bound.pid == target.pid, safe(), bound.current() else { return nil }
+        let before = PersonalSurface(target)
+        func current() -> Bool {
+            safe() && bound.current() && before.same(as: PersonalSurface(target))
+        }
+        guard !before.dialog, before.window?.isSame(as: bound.window) == true,
+            let capture = await WindowCapture.front(pid: target.pid), current(),
+            let first = await capture.image(maxWidth: 2450), current()
+        else { return nil }
+        async let a = scan(first)
+        guard let second = await capture.image(maxWidth: 1610), current()
+        else { return nil }
+        async let b = scan(second)
+        let readings = await (a, b)
+        guard current(), capture.current else { return nil }
+        return (readings.0, readings.1, before)
+    }
+
+    private func subtotal(_ query: VisibleTotal, active: ActiveRequest, target: TargetInfo, sheet: AppRef,
+        question explicit: String? = nil, window: WindowReference? = nil) async -> Decision {
+        let question = explicit ?? active.info.text
+        guard Dialogue.safeForMemory(question), !PersonalSessionGuard.locked, !isSystemPromptShowing(),
+            !IsSecureEventInputEnabled(), !liveSettings.isBlocked(bundleId: sheet.bundleId, name: sheet.name),
+            isAllowed(AppPermissionRequest(bundleId: sheet.bundleId, name: sheet.name), active: active),
+            let bound = window ?? WindowRole.spreadsheet.bind(sheet), bound.role == .spreadsheet, bound.app == sheet,
+            let (a, b, before) = await readTwice(bound, active: active, target: target, scan: { await query.scan($0) })
+        else {
+            return personalStop(question, "Keep one spreadsheet in front with its headers and all the relevant rows visible.")
+        }
+        guard let first = a, let answer = query.answer(first, b) else {
+            return personalStop(question, "I couldn't verify the visible rows twice. Show the column names and whole numbers, or open the source table.")
+        }
+        active.withLock { $0.transientOnly = true }
+        var reply = Dialogue.Reply(answer)
+        reply.visibleTotal = .init(column: first.measure, grid: first.hashValue, category: query.category)
+        return personalReply(active, question: question, reply: reply,
+            scope: before.scope(nil), surface: before)
+    }
+
+    private func readWindow(_ window: WindowReference, question: String, active: ActiveRequest,
+        target: TargetInfo, available: [Element]? = nil) async -> Decision {
+        func reject() -> Decision { personalStop(question, "Please repeat the question in the intended window.") }
+        func current(afterSwitch: Bool = false) -> Bool {
+            !active.cancelled.isSet && !Task.isCancelled && !PersonalSessionGuard.locked
+                && !isSystemPromptShowing() && !IsSecureEventInputEnabled() && target.pid == window.pid
+                && liveFrontAppMatches(expectedName: target.appName, expectedPid: target.pid)
+                && !liveSettings.isBlocked(bundleId: window.app.bundleId, name: window.app.name)
+                && isAllowed(AppPermissionRequest(bundleId: window.app.bundleId, name: window.app.name), active: active)
+                && (afterSwitch ? window.afterActivation {
+                    !active.cancelled.isSet && !PersonalSessionGuard.locked
+                        && !isSystemPromptShowing() && !IsSecureEventInputEnabled()
+                } : window.current())
+        }
+        guard !WindowQuestion.specifiesSource(question),
+            WindowQuestion.permitted(question), current(afterSwitch: true) else { return reject() }
+        if window.role == .spreadsheet, let query = VisibleTotal.parse(question) {
+            return await subtotal(query, active: active, target: target, sheet: window.app,
+                question: question, window: window)
+        }
+        if (window.role == .writer || window.role == .presentation), let field = VisibleField(question) {
+            guard let (a, b, source) = await readTwice(window, active: active, target: target, scan: { await field.scan($0) }),
+                current() else { return reject() }
+            if let answer = field.answer(a, b) {
+                active.withLock { $0.transientOnly = true }
+                return personalReply(active, question: question, reply: Dialogue.Reply(answer),
+                    scope: source.scope(nil), surface: source, remember: false)
+            }
+            if a != nil || b != nil {
+                return personalStop(question, "I couldn't verify that value twice. Keep the full line visible and try again.")
+            }
+        }
+        let surface = PersonalSurface(target)
+        if window.role == .pdf, window.app.bundleId == WorkflowBridge.viewer.bundleId {
+            guard let url = window.document, let id = LocalFileIdentity(url), let rev = FileRevision(id),
+                WorkflowBridge.noEdits(surface), !surface.dialog, surface.window?.isSame(as: window.window) == true,
+                let doc = DocumentInput.fromFile(rev, cancelled: { active.cancelled.isSet || Task.isCancelled }),
+                !doc.uncertain, rev.current, current() else { return reject() }
+            let field = active.verifiedSpeechAt != nil ? LabelAnswer.invoiceQuestion(question, in: doc.text) : question
+            let answer = await personalAnswer(field, active: active, target: target, elements: [],
+                surface: surface, requireBody: true, boundFile: doc)
+            guard rev.current, WorkflowBridge.noEdits(surface), current() else { return reject() }
+            return answer
+        }
+        var timing = Timings()
+        guard !surface.dialog, surface.window?.isSame(as: window.window) == true,
+            let tree = available ?? (try? requestTree(target: target, timings: &timing)), current() else { return reject() }
+        let answer = await personalAnswer(question, active: active, target: target, elements: tree, surface: surface)
+        guard current() else { return reject() }
+        return answer
+    }
+
+    /// An early, reversible switch can put the requested app in front
+    /// before the final words arrive. Its confirmation is conversational,
+    /// so it has no execution plan. Keep the exact foreground binding for
+    /// the same completion and continuity checks as a regular switch.
+    private func alreadyInFront(_ app: AppRef, surface: PersonalSurface, active: ActiveRequest) -> Decision {
+        if active.verifiedSpeechAt != nil, !surface.dialog, surface.window != nil {
+            active.withLock { $0.confirmedForeground = (app, surface) }
+        }
+        return Decision(task: active.info.text, note: "personal.application",
+            actions: [.answer(text: app.name + " is already in front.")])
+    }
+
+    /// A direct route has to return a complete decision or leave the
+    /// normal routing path intact. Waiting for navigation never posts input.
+    private func directLaunchDecision(_ active: ActiveRequest, target: TargetInfo) async -> Decision? {
+        let text = active.info.text
+        func stop(_ reason: String) -> Decision { personalStop(text, reason) }
+        if let window = active.questionWindow {
+            guard active.verifiedSpeechAt != nil, active.agent == nil,
+                !personalFixture, targetOverride == nil, active.choice == nil, active.pointer == nil,
+                !active.uncertainFragment, active.linkedFrom == nil else { return stop("Check the front document.") }
+            if !active.previewOnly {
+                var timing = Timings()
+                guard window.role == .textEditor, window.app.bundleId == WorkflowBridge.editor.bundleId,
+                    target.pid == window.pid, !PersonalSessionGuard.locked, !isSystemPromptShowing(),
+                    !IsSecureEventInputEnabled(), !liveSettings.isBlocked(bundleId: window.app.bundleId, name: target.appName),
+                    isAllowed(AppPermissionRequest(bundleId: window.app.bundleId, name: target.appName), active: active),
+                    let literal = PersonalTextTask.selectionAfterSwitch(text),
+                    window.current(), let tree = try? requestTree(target: target, timings: &timing),
+                    liveFrontAppMatches(expectedName: target.appName, expectedPid: target.pid), window.current()
+                else { return stop("Please repeat the selection in the intended document.") }
+                let source = PersonalSurface(target)
+                guard !source.dialog, source.window?.isSame(as: window.window) == true else {
+                    return stop("The document changed before selection.")
+                }
+                active.withLock { $0.boundFront = source; $0.boundWindow = window }
+                return await nextPersonal(active, work: PersonalWork([.locate(literal)]),
+                    target: target, elements: tree, surface: source)
+            }
+            return await readWindow(window, question: text, active: active, target: target)
+        }
+        guard active.agent == nil, active.choice == nil, !personalFixture,
+            !active.uncertainFragment, active.linkedFrom == nil, active.workflowDependency == nil,
+            active.pointer == nil, target.pid > 0, targetOverride == nil
+        else { return active.followsLaunch ? stop("Please repeat the search on the intended site.") : nil }
+        let app = bundleIdentifier(pid: target.pid)
+        let scope = withLock { recentSearchScope }.flatMap { item in
+            ContinuousClock.now - item.at < .seconds(30) ? item : nil
+        }
+        let isBrowser = app.map { DocumentInput.webApps.contains($0) } == true
+        if active.verifiedSpeechAt != nil, !active.previewOnly, !active.followsLaunch,
+            let raw = active.originalWords, let browser = BrowserQuestion(raw),
+            !PersonalSessionGuard.locked, !isSystemPromptShowing(), !IsSecureEventInputEnabled(),
+            let app, !liveSettings.isBlocked(bundleId: app, name: target.appName),
+            liveFrontAppMatches(expectedName: target.appName, expectedPid: target.pid) {
+            let source = PersonalSurface(target)
+            guard !source.dialog, source.window != nil else { return stop("Check the front window first.") }
+            let question = PendingBrowserQuestion(words: browser, revision: withLock { voiceRevision },
+                target: target, source: source, opened: .now)
+            active.withLock { $0.browserQuestion = question }
+            return Decision(task: text, note: "personal.browserQuestion", actions: [.ask(question: browser.prompt)])
+        }
+        let inquiry = WindowQuestion.parse(text)
+        let title = OpenDocumentTitle.source(text) ?? OpenDocumentTitle.display(text)
+        let switches = WindowQuestion.sequence(text)
+        if title != nil || switches != nil {
+            guard active.verifiedSpeechAt != nil, !active.previewOnly, !active.followsLaunch,
+                let app, app != "com.apple.finder", !PersonalSessionGuard.locked, !isSystemPromptShowing(),
+                !IsSecureEventInputEnabled(), !OwnerRequest.sayingToSomeoneElse(text),
+                !RequestGate.withdrawsAction(text), !active.cancelled.isSet,
+                liveFrontAppMatches(expectedName: target.appName, expectedPid: target.pid)
+            else { return stop(WindowNavigation.clarify) }
+            func bind(_ role: WindowRole) -> WindowReference? {
+                guard let candidate = role.runningApp(),
+                    !liveSettings.isBlocked(bundleId: candidate.bundleId, name: candidate.name),
+                    isAllowed(AppPermissionRequest(bundleId: candidate.bundleId, name: candidate.name), active: active)
+                else { return nil }
+                return role.bind(candidate)
+            }
+            let source = PersonalSurface(target)
+            guard !source.dialog, source.window != nil else { return stop(WindowNavigation.clarify) }
+            var destinations = [WindowReference]()
+            var question: String?
+            if let title {
+                let available = WindowRole.allCases.filter { $0 != .video }.compactMap(bind)
+                guard let bound = title.resolve(in: available, front: target.pid) else {
+                    return stop("I couldn’t verify a unique open document with that title. Bring it to the front and ask again.")
+                }
+                if let q = title.question {
+                    guard WindowQuestion.permitted(q), !WindowQuestion.specifiesSource(q)
+                    else { return stop("Which field in that document should I read?") }
+                    question = q
+                }
+                destinations = [bound]
+            } else if let switches {
+                question = switches.question
+                for phrase in switches.steps {
+                    let named = NamedWindow.parse(phrase)
+                    guard let role = named?.role ?? WindowRole.request(phrase),
+                        let bound = bind(role), named?.verifies(bound) != false else {
+                        return stop(WindowNavigation.clarify)
+                    }
+                    destinations.append(bound)
+                }
+            }
+            guard let first = destinations.first, destinations.allSatisfy({ $0.current() }),
+                liveFrontAppMatches(expectedName: target.appName, expectedPid: target.pid),
+                source.same(as: PersonalSurface(target)) else { return stop(WindowNavigation.clarify) }
+            if first.pid == target.pid {
+                guard source.window?.isSame(as: first.window) == true else { return stop(WindowNavigation.clarify) }
+                if destinations.count == 1, let question {
+                    return await readWindow(first, question: question, active: active, target: target)
+                }
+                destinations.removeFirst()
+                if destinations.isEmpty {
+                    return alreadyInFront(first.app, surface: source, active: active)
+                }
+            }
+            var steps: [PersonalWork.Step] = destinations.map { .activate($0.app) }
+            if let question { steps.append(.ask(question)) }
+            var work = PersonalWork(steps)
+            work.windows = destinations
+            if let question {
+                guard let source = destinations.last,
+                    let pending = PendingWindowRead(request: active.info.text, question: question, source: source)
+                else { return stop(WindowNavigation.clarify) }
+                work.pendingRead = pending
+            }
+            return await nextPersonal(active, work: work, target: target, elements: [], surface: source)
+        }
+        let requestedRole = inquiry?.role ?? WindowRole.request(text)
+        let named = inquiry?.named ?? (requestedRole == nil && app != "com.apple.finder" ? NamedWindow.parse(text) : nil)
+        if !active.followsLaunch, !active.previewOnly, let role = requestedRole ?? named?.role,
+            app != "com.apple.finder", let app {
+            guard !PersonalSessionGuard.locked, !isSystemPromptShowing(), !IsSecureEventInputEnabled(),
+                let launch = role.runningApp(), !liveSettings.isBlocked(bundleId: launch.bundleId, name: launch.name),
+                isAllowed(AppPermissionRequest(bundleId: launch.bundleId, name: launch.name), active: active),
+                !liveSettings.isBlocked(bundleId: app, name: target.appName),
+                let binding = role.bind(launch), named?.verifies(binding) != false,
+                liveFrontAppMatches(expectedName: target.appName, expectedPid: target.pid)
+            else { return stop("I couldn't identify one open window. Which app should I switch to?") }
+            let source = PersonalSurface(target)
+            guard !source.dialog, source.window != nil else { return stop("Check the front window first.") }
+            if app == launch.bundleId {
+                guard target.pid == binding.pid, binding.current() else { return stop("That window changed.") }
+                if let inquiry {
+                    return await readWindow(binding, question: inquiry.question, active: active, target: target)
+                }
+                return alreadyInFront(launch, surface: source, active: active)
+            }
+            guard inquiry?.frontOnly != true else { return stop("Which document should I read?") }
+            active.withLock { $0.boundFront = source; $0.boundWindow = binding }
+            var steps: [PersonalWork.Step] = [.activate(launch)]
+            if let inquiry { steps.append(.ask(inquiry.question)) }
+            var work = PersonalWork(steps)
+            if let inquiry {
+                guard let pending = PendingWindowRead(request: active.info.text, question: inquiry.question, source: binding)
+                else { return stop(WindowNavigation.clarify) }
+                work.pendingRead = pending
+            }
+            return await nextPersonal(active, work: work,
+                target: target, elements: [], surface: source)
+        }
+        if inquiry != nil || WindowQuestion.specifiesSource(text) {
+            return stop("I couldn't verify the requested document. Please bring it to the front.")
+        }
+        if !active.followsLaunch, !active.previewOnly, app == WorkflowBridge.editor.bundleId,
+            let label = LabelAnswer.confirmation(text), !OwnerRequest.sayingToSomeoneElse(text) {
+            let surface = PersonalSurface(target)
+            guard !PersonalSessionGuard.locked, !isSystemPromptShowing(), !IsSecureEventInputEnabled(),
+                !surface.dialog, !liveSettings.isBlocked(bundleId: app, name: target.appName),
+                isAllowed(AppPermissionRequest(bundleId: app, name: target.appName), active: active),
+                liveFrontAppMatches(expectedName: target.appName, expectedPid: target.pid),
+                let body = PersonalTextTask.value(surface), let answer = LabelAnswer.find("the " + label, in: body),
+                body == PersonalTextTask.value(surface), surface.same(as: PersonalSurface(target)),
+                !active.cancelled.isSet, liveFrontAppMatches(expectedName: target.appName, expectedPid: target.pid)
+            else { return stop("I couldn't verify that value in the current note.") }
+            active.withLock { $0.transientOnly = true }
+            return personalReply(active, question: text,
+                reply: Dialogue.Reply("The current note lists the " + label + " as " + answer.text),
+                scope: surface.scope(body), surface: surface, remember: false)
+        }
+        if !active.followsLaunch, !active.previewOnly, app == WorkflowBridge.editor.bundleId,
+            PersonalTextTask.readSelection(text) {
+            func safe() -> Bool {
+                !active.cancelled.isSet && !Task.isCancelled && !isSystemPromptShowing()
+                    && !PersonalSessionGuard.locked && !IsSecureEventInputEnabled()
+                    && !liveSettings.isBlocked(bundleId: app, name: target.appName)
+                    && isAllowed(AppPermissionRequest(bundleId: app, name: target.appName), active: active)
+                    && liveFrontAppMatches(expectedName: target.appName, expectedPid: target.pid)
+            }
+            guard safe() else { return stop("Check the front document first.") }
+            let surface = PersonalSurface(target)
+            guard !surface.dialog, let value = PersonalTextTask.selection(surface),
+                !value.isEmpty, value.utf8.count <= 1400, Dialogue.safeForMemory(value),
+                let body = PersonalTextTask.value(surface), body.contains(value),
+                Dialogue.safeForMemory(body), safe(), surface.same(as: PersonalSurface(target)),
+                value == PersonalTextTask.selection(surface)
+            else { return stop("Select a short passage in the intended TextEdit document.") }
+            active.withLock { $0.transientOnly = true }
+            return personalReply(active, question: text, reply: Dialogue.Reply(value),
+                scope: surface.scope(body), surface: surface)
+        }
+        if !active.followsLaunch, !active.previewOnly, app == WorkflowBridge.viewer.bundleId,
+            let label = VisiblePDFSelection.field(text) {
+            let surface = PersonalSurface(target)
+            guard !OwnerRequest.sayingToSomeoneElse(text), !RequestGate.withdrawsAction(text),
+                !PersonalSessionGuard.locked, !isSystemPromptShowing(), !IsSecureEventInputEnabled(),
+                !liveSettings.isBlocked(bundleId: app, name: target.appName),
+                let viewer = WindowRole.pdf.runningApp(), viewer.bundleId == app,
+                isAllowed(AppPermissionRequest(bundleId: viewer.bundleId, name: viewer.name), active: active),
+                let binding = WindowRole.pdf.bind(viewer), binding.pid == target.pid,
+                let url = binding.document, let id = LocalFileIdentity(url), let rev = FileRevision(id),
+                WorkflowBridge.noEdits(surface), !surface.dialog, surface.shows(url),
+                liveFrontAppMatches(expectedName: target.appName, expectedPid: target.pid),
+                let file = DocumentInput.fromFile(rev, cancelled: { active.cancelled.isSet || Task.isCancelled }),
+                let item = VisiblePDFSelection.resolve(label, window: binding, file: file),
+                item.valid(on: surface), !active.cancelled.isSet,
+                liveFrontAppMatches(expectedName: target.appName, expectedPid: target.pid)
+            else { return stop("I couldn't find one selectable value for that field in Preview.") }
+            var work = PersonalWork([])
+            work.source = surface
+            work.proof = .pdfSelection(item)
+            active.withLock {
+                $0.transientOnly = true
+                $0.boundFront = surface
+                $0.managed = work
+            }
+            let row = item.row
+            return Decision(task: text, note: "personal.locate",
+                actions: [.highlight(text: label, x: row.minX, y: row.minY, width: row.width, height: row.height)])
+        }
+        if !active.followsLaunch, !active.previewOnly, app == WorkflowBridge.viewer.bundleId,
+            LabelAnswer.fields(text) != nil, !OwnerRequest.sayingToSomeoneElse(text),
+            !PersonalSessionGuard.locked, !isSystemPromptShowing(), !IsSecureEventInputEnabled(),
+            let viewer = WindowRole.pdf.runningApp(), viewer.bundleId == app,
+            !liveSettings.isBlocked(bundleId: app, name: target.appName),
+            isAllowed(AppPermissionRequest(bundleId: app, name: target.appName), active: active),
+            let binding = WindowRole.pdf.bind(viewer), binding.pid == target.pid {
+            return await readWindow(binding, question: text, active: active, target: target)
+        }
+        if !active.followsLaunch, !active.previewOnly, !isBrowser, let app, app != "com.apple.finder",
+            VisibleField(text) != nil, !PersonalSessionGuard.locked, !isSystemPromptShowing(),
+            !IsSecureEventInputEnabled(), !liveSettings.isBlocked(bundleId: app, name: target.appName),
+            let role = [WindowRole.writer, .presentation].first(where: { $0.runningApp()?.bundleId == app }),
+            let editor = role.runningApp(), editor.bundleId == app,
+            isAllowed(AppPermissionRequest(bundleId: app, name: target.appName), active: active),
+            let binding = role.bind(editor), binding.pid == target.pid {
+            return await readWindow(binding, question: text, active: active, target: target)
+        }
+        let lastTotal = withLock { dialogue.last?.visibleTotal }
+        let follow = VisibleTotal.followUp(text, context: lastTotal)
+        if active.verifiedSpeechAt != nil, !active.followsLaunch, !active.previewOnly, !isBrowser,
+            let app, let lastTotal, VisibleTotal.needsLabel(text, context: lastTotal),
+            WindowRole.spreadsheet.runningApp()?.bundleId == app,
+            personalHistory(PersonalSurface(target)).last?.visibleTotal?.grid == lastTotal.grid {
+            return stop("Which label in this spreadsheet should I total?")
+        }
+        if !active.followsLaunch, !active.previewOnly, !isBrowser, let app,
+            let query = follow ?? VisibleTotal.parse(text), let sheet = WindowRole.spreadsheet.runningApp(), sheet.bundleId == app {
+            if query.expectedGrid != nil {
+                let history = personalHistory(PersonalSurface(target))
+                guard history.last?.visibleTotal?.grid == query.expectedGrid else {
+                    return stop("Which column should I total in this window?")
+                }
+            }
+            return await subtotal(query, active: active, target: target, sheet: sheet)
+        }
+        if let back = WindowNavigation.Return.request(text) {
+            guard active.verifiedSpeechAt != nil, !active.followsLaunch, !active.previewOnly,
+                !isBrowser, let app, app != "com.apple.finder",
+                !PersonalSessionGuard.locked, !isSystemPromptShowing(), !IsSecureEventInputEnabled(),
+                liveFrontAppMatches(expectedName: target.appName, expectedPid: target.pid),
+                let visit = withLock({ visitedWindows.last }), visit.window.app.bundleId == app,
+                let prior = visit.previous(back, front: target.pid, now: personalNow, allowed: { candidate in
+                    !liveSettings.isBlocked(bundleId: candidate.bundleId, name: candidate.name)
+                        && isAllowed(AppPermissionRequest(bundleId: candidate.bundleId, name: candidate.name), active: active)
+                }) else { return stop(WindowNavigation.clarify) }
+            let surface = PersonalSurface(target)
+            guard !surface.dialog, surface.window?.isSame(as: visit.window.window) == true
+            else { return stop(WindowNavigation.clarify) }
+            var work = PersonalWork([.activate(prior.app)])
+            work.windows = [prior]
+            return await nextPersonal(active, work: work, target: target, elements: [], surface: surface)
+        }
+        // A shortened title may refer back to a document we have already
+        // brought forward. Validate the full set before switching anywhere.
+        if !active.followsLaunch, !active.previewOnly, !isBrowser, let app, app != "com.apple.finder",
+            let names = WindowNavigation.references(text), !names.isEmpty,
+            let windows = WindowNavigation.resolve(names, visits: withLock({ visitedWindows }), now: personalNow) {
+            guard !PersonalSessionGuard.locked, !isSystemPromptShowing(), !IsSecureEventInputEnabled(),
+                !liveSettings.isBlocked(bundleId: app, name: target.appName),
+                windows.allSatisfy({ visit in
+                    !liveSettings.isBlocked(bundleId: visit.app.bundleId, name: visit.app.name)
+                    && isAllowed(AppPermissionRequest(bundleId: visit.app.bundleId, name: visit.app.name), active: active)
+                    && visit.current()
+                }), liveFrontAppMatches(expectedName: target.appName, expectedPid: target.pid)
+            else { return stop(WindowNavigation.clarify) }
+            let surface = PersonalSurface(target)
+            guard !surface.dialog, surface.window != nil else { return stop("Check the front window first.") }
+            var work = PersonalWork(windows.map { .activate($0.app) })
+            work.windows = windows
+            return await nextPersonal(active, work: work, target: target, elements: [], surface: surface)
+        }
+        if isBrowser, !active.followsLaunch, let scroll = PageScroll.request(text) {
+            guard !PersonalSessionGuard.locked, !isSystemPromptShowing(),
+                liveFrontAppMatches(expectedName: target.appName, expectedPid: target.pid)
+            else { return stop("The front window changed.") }
+            let source = PersonalSurface(target)
+            guard !source.dialog, let page = DocumentInput.frontPage(source),
+                ["https", "http"].contains(page.0.scheme?.lowercased() ?? "")
+            else { return stop("I couldn't verify the front tab. Try again when it's ready.") }
+            active.withLock { $0.boundFront = source; $0.scrollPage = page }
+            return Decision(task: text, note: "personal.scroll",
+                actions: [.scroll(direction: scroll.direction, amount: scroll.amount, at: nil)])
+        }
+        let search: SiteSearch?
+        var destination: WebsiteRequest?
+        var extractionPage: (URL, LivePageAnchor)?
+        var interpretation = SiteSearch.parse(text)
+        if interpretation == .unrelated, isBrowser, !active.followsLaunch, !active.triedInterpretation,
+            active.originalWords != nil, SiteSearch.canExtract(text) {
+            guard let app, !liveSettings.isBlocked(bundleId: app, name: target.appName),
+                !PersonalSessionGuard.locked, !isSystemPromptShowing(),
+                SkyfallCore.focusedField(pid: target.pid)?.secure != true else { return stop("Check the current window.") }
+            let before = PersonalSurface(target)
+            guard let (page, tab) = DocumentInput.frontPage(before), SearchProvider.current(page) != nil
+            else { return stop("Please name the site to search.") }
+            active.triedInterpretation = true
+            guard let model = await readyModel(), !active.cancelled.isSet,
+                let words = try? modelWork.withLock({ try model.generate(SiteSearch.prompt(text), maxTokens: 65) }),
+                let result = SiteSearch.extract(words, from: text), !active.cancelled.isSet,
+                withLock({ !retired && request === active }), before.same(as: PersonalSurface(target)),
+                let (current, anchor) = DocumentInput.frontPage(before), anchor == tab, current == page
+            else { return stop("Which words should I search for on this site?") }
+            interpretation = .search(result)
+            extractionPage = (page, tab)
+        }
+        switch interpretation {
+        case .unrelated:
+            guard !active.followsLaunch else { return stop("Please repeat the search.") }
+            switch WebsiteRequest.parse(text) {
+            case .open(let site):
+                destination = site
+                search = nil
+            case .clarify:
+                return nil
+            case .unrelated:
+                guard active.verifiedSpeechAt != nil, active.originalWords != nil, !active.previewOnly,
+                    let launch = PersonalIntent.standaloneApp(text, front: app),
+                    !PersonalSessionGuard.locked, !isSystemPromptShowing(),
+                    liveFrontAppMatches(expectedName: target.appName, expectedPid: target.pid)
+                else { return nil }
+                let source = PersonalSurface(target)
+                guard !source.dialog else { return stop("Check the dialog in front first.") }
+                active.withLock { $0.boundFront = source }
+                if app == launch.bundleId && source.window != nil,
+                    !liveSettings.isBlocked(bundleId: launch.bundleId, name: launch.name) {
+                    return alreadyInFront(launch, surface: source, active: active)
+                }
+                return await nextPersonal(active, work: PersonalWork([.activate(launch)]),
+                    target: target, elements: [], surface: source)
+            }
+        case .clarify:
+            guard isBrowser || active.followsLaunch else { return nil }
+            return stop("Please say one site and one non-sensitive search term.")
+        case .search(let request):
+            guard !request.requiresHandoff || (scope != nil && active.verifiedSpeechAt != nil)
+            else { return stop("Which site should I search?") }
+            guard !active.followsLaunch || (scope != nil && request.provider == nil && active.verifiedSpeechAt != nil)
+            else { return stop("The previous site changed. Please name it again.") }
+            guard request.provider != nil || isBrowser || active.followsLaunch else {
+                if let scope, ContinuousClock.now - scope.at < .seconds(6), active.verifiedSpeechAt != nil {
+                    return stop("I couldn’t verify that the browser came to the front.")
+                }
+                return nil
+            }
+            search = request
+        }
+        guard !PersonalSessionGuard.locked, !isSystemPromptShowing() else {
+            return stop("Unlock your Mac and close any security prompts first.")
+        }
+        var surface = PersonalSurface(target)
+        guard !surface.dialog else { return stop("Close the dialog before navigating.") }
+        var bound: BoundSiteSearch?
+        if let search {
+            let provider: String
+            let browserID: String?
+            var page: URL?
+            var anchor: LivePageAnchor?
+            if let named = search.provider {
+                provider = named
+                browserID = search.browserID
+            } else {
+                guard isBrowser, let app, search.browserID == nil || search.browserID == app,
+                    scope == nil || scope?.browserID == app,
+                    !liveSettings.isBlocked(bundleId: app, name: target.appName),
+                    SkyfallCore.focusedField(pid: target.pid)?.secure != true
+                else { return stop("Please bring the site you want to search to the front.") }
+                let originalWindow = surface.window
+                // A new page may still be loading over a slow connection.
+                // Wait only for a recent, named handoff and stop at once on
+                // a focus change or a different, identifiable provider.
+                let deadline = ContinuousClock.now + .seconds(20)
+                var reportedWait = false
+                var poll = 40
+                while true {
+                    guard !active.cancelled.isSet, !Task.isCancelled, !PersonalSessionGuard.locked,
+                        NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid,
+                        let current = surface.window, originalWindow?.isSame(as: current) == true,
+                        !surface.dialog, !isSystemPromptShowing()
+                    else { return stop("The browser window changed. Please repeat the search.") }
+                    if let (location, tab) = DocumentInput.frontPage(surface),
+                        let key = SearchProvider.current(location) {
+                        guard scope?.accepts(location, app: app, now: .now) ?? true else {
+                            return stop("The active site changed. Please name the site to search.")
+                        }
+                        if search.requiresHandoff, scope?.unchangedResult(location, tab) != true {
+                            return stop("The last search is in a different tab. Please name the site.")
+                        }
+                        guard extractionPage == nil || (extractionPage?.0 == location && extractionPage?.1 == tab)
+                        else { return stop("The search tab changed. Ask again on the intended site.") }
+                        provider = key
+                        browserID = app
+                        page = location
+                        anchor = tab
+                        break
+                    }
+                    guard let scope, !scope.provider.isEmpty,
+                        ContinuousClock.now - scope.at < .seconds(29),
+                        ContinuousClock.now < deadline || surface.document.map({
+                            scope.accepts($0, app: app, now: .now)
+                        }) == true
+                    else { return stop("I couldn't verify the active site. Say which site to search.") }
+                    if !reportedWait, ContinuousClock.now - scope.at >= .seconds(2) {
+                        reportedWait = true
+                        send(.statusText("Checking the active site before searching… Say stop to cancel."))
+                    }
+                    do { try await Task.sleep(for: .milliseconds(poll)) }
+                    catch { return stop("Search cancelled.") }
+                    poll = min(200, poll * 2)
+                    surface = PersonalSurface(target)
+                }
+            }
+            guard let url = SearchProvider.destination(provider, query: search.query)
+            else { return stop("Please give a shorter search term.") }
+            destination = WebsiteRequest(url: url, browserID: browserID)
+            bound = BoundSiteSearch(request: search, extracted: extractionPage != nil, destination: url,
+                browserID: browserID, page: page, anchor: anchor)
+        }
+        guard let site = destination else { return stop("Which website?") }
+        let browser = site.browserID.flatMap { id in WebsiteRequest.browsers.first { $0.bundleId == id } }
+        guard browser?.bundleId == site.browserID else { return stop("I can't find that browser.") }
+        if let browser, liveSettings.isBlocked(bundleId: browser.bundleId, name: browser.name) {
+            return stop(Self.blockedMessage(browser.name))
+        }
+        active.withLock {
+            $0.boundFront = surface
+            $0.boundSearch = bound
+            if bound != nil { $0.transientOnly = true }
+        }
+        return Decision(task: text, note: bound == nil ? "personal.website" : "personal.search",
+            actions: [.openURL(url: site.url, browser: browser)])
     }
 
     private func personalDecision(_ active: ActiveRequest, target: TargetInfo, elements: [Element]) async
@@ -6023,6 +7342,21 @@ extension RealSession {
                 ?? stop("I couldn’t resolve that request. What would you like me to do?")
         }
         let app = bundleIdentifier(pid: target.pid)
+        if !personalFixture, active.linkedFrom == nil, active.workflowDependency == nil,
+            let app, DocumentInput.webApps.contains(app),
+            DocumentInput.asksForPageTitle(text) || DocumentInput.asksForTabTopic(text) {
+            guard !surface.dialog, !isSystemPromptShowing(), !PersonalSessionGuard.locked,
+                !liveSettings.isBlocked(bundleId: app, name: target.appName),
+                SkyfallCore.focusedField(pid: target.pid)?.secure != true,
+                let title = DocumentInput.pageTitle(surface), !active.cancelled.isSet,
+                liveFrontAppMatches(expectedName: target.appName, expectedPid: target.pid),
+                surface.same(as: PersonalSurface(target))
+            else { return stop("I couldn’t verify the title of the active tab.") }
+            // Page titles are untrusted display strings, not instructions
+            // or a source of saved conversational context.
+            active.withLock { $0.transientOnly = true }
+            return Decision(task: text, note: "personal.pageTitle", actions: [.answer(text: "Page title “\(title)”")])
+        }
         if let dependency = active.workflowDependency {
             guard let app, let proof = withLock({ chain }), !personalFixture,
                 proof.usable(on: surface, app: app, now: personalNow), personalNow - proof.at < 15,
@@ -6161,7 +7495,8 @@ extension RealSession {
         }()
         if pagePlan == .unrelated, PersonalIntent.app(text) == nil,
             WorkflowIntent.output(WorkflowIntent.normalize(text)) == .answer,
-            LocalText.has(#"^(?:mind |do me a favou?r|i could use |it(?:['’]d| would) be |i['’]d |(?:can|could|will|would) you )"#, active.originalWords ?? ""),
+            (LocalText.has(#"^(?:mind |do me a favou?r|i could use |it(?:['’]d| would) be |i['’]d |(?:can|could|will|would) you )"#, active.originalWords ?? "")
+                || active.originalWords.flatMap(GroundedLaunch.extract) != nil),
             !LocalText.has(#"^(?:what|how|which|who|why|where|when|summari[sz]e|read|explain|tell|list|compare|calculate|compute|find|locate|select|highlight)\b"#, c),
             let retry = await reinterpret(active, target: target, elements: elements) { return retry }
         if !personalFixture, let app {
@@ -6255,7 +7590,8 @@ extension RealSession {
                 let prior = personalHistory(surface, body: body)
                 let chosen: String?
                 if let role = field {
-                    chosen = MentionedSpan.find(role, reply: prior.last, body: body)
+                    chosen = MentionedSpan.labelledSelection(text, in: body)
+                        ?? MentionedSpan.find(role, reply: prior.last, body: body)
                 } else {
                     chosen = DocumentNavigation.exactSpan(prior.last, in: body)
                 }
@@ -6284,6 +7620,12 @@ extension RealSession {
                     steps = [.reveal, .item("open " + name), .ask(question)]
                 }
             }
+        }
+        if steps.isEmpty, inTextEdit, !personalFixture, active.verifiedSpeechAt != nil,
+            !active.followsLaunch, !active.previewOnly,
+            let phrase = PersonalTextTask.correctedSelection(text),
+            let current = PersonalTextTask.selection(surface), !current.isEmpty {
+            steps.append(.locate(phrase))
         }
         let textPlan: PersonalTextTask.Plan =
             steps.isEmpty
@@ -6324,22 +7666,24 @@ extension RealSession {
                     else { return stop("Give both numbers for Calculator.") }
                     plan.usesPrevious = false
                 }
-                if plan.usesPrevious || instead, calc {
+                let mentalFollowUp = !explicitCalc && (plan.usesPrevious || instead)
+                    && prior != nil && history.last?.answerOnlyMath == true
+                if plan.usesPrevious || instead, calc, !mentalFollowUp {
                     guard let value = prior?.value,
                         LocalDisplay.matches(
                             LocalDisplay.value(
                                 window: surface.window, elements: elements, fixture: personalFixture), value)
                     else { return stop("The Calculator display changed. Say both numbers again.") }
                 }
-                if (!calc && !explicitCalc)
+                if mentalFollowUp || (!calc && !explicitCalc)
                     || canRead && !explicitCalc && !rawNumber && !instead && !plan.usesPrevious
                 {
                     return personalReply(
-                        active, question: text, reply: .init(plan.detail, calculation: plan),
+                        active, question: text, reply: .mentalMath(plan),
                         scope: surface.scope(body), surface: surface)
                 }
                 guard let batches = LocalDisplay.batches(plan),
-                    batches.reduce(0, { $0 + $1.count }) + (calc ? 0 : 1) + 1 <= LIVE_MAX_ACTIONS_PER_REQUEST
+                    active.extendsVoiceGoal || batches.reduce(0, { $0 + $1.count }) + (calc ? 0 : 1) + 1 <= LIVE_MAX_ACTIONS_PER_REQUEST
                 else {
                     return stop(
                         "The calculation is too long or uses unsupported keys. The result is " + plan.display
@@ -6389,9 +7733,7 @@ extension RealSession {
                     !liveSettings.isBlocked(bundleId: app.bundleId, name: app.name),
                     liveFrontAppMatches(expectedName: target.appName, expectedPid: target.pid)
                 {
-                    return Decision(
-                        task: active.info.text, note: "personal.application",
-                        actions: [.answer(text: app.name + " is already in front.")])
+                    return alreadyInFront(app, surface: surface, active: active)
                 }
                 if let tail = pair.1 {
                     guard Dialogue.question(tail), !LocalNavigation.riskyTail(tail),
@@ -6576,6 +7918,14 @@ extension RealSession {
             guard !liveSettings.isBlocked(bundleId: app.bundleId, name: app.name) else {
                 return stop(Self.blockedMessage(app.name))
             }
+            if !work.windows.isEmpty {
+                let binding = work.windows.removeFirst()
+                guard binding.app == app, binding.current(), !surface.dialog, surface.window != nil,
+                    liveFrontAppMatches(expectedName: target.appName, expectedPid: target.pid),
+                    !PersonalSessionGuard.locked, !isSystemPromptShowing(), !IsSecureEventInputEnabled()
+                else { return stop(WindowNavigation.clarify) }
+                active.withLock { $0.boundFront = surface; $0.boundWindow = binding }
+            }
             // An exact app launch uses LaunchServices, not an input event
             // in the old app. Verify its bundle, PID and window before any
             // subsequent step. A transient panel in the old app is irrelevant.
@@ -6584,6 +7934,13 @@ extension RealSession {
             decision = Decision(task: active.info.text, note: "personal.application", actions: [.open(app: app)])
         case .ask(let question):
             guard work.queue.isEmpty else { return stop("I can only answer as the last step.") }
+            let window = active.withLock { $0.boundWindow }
+            if work.pendingRead != nil || window != nil {
+                guard let binding = window, let pending = work.pendingRead, work.windows.isEmpty,
+                    pending.matches(request: active.info.text, question: question, in: binding)
+                else { return stop("The source changed. Please repeat the question.") }
+                return await readWindow(binding, question: question, active: active, target: target, available: elements)
+            }
             if target.appName == "Finder" && FinderDialogue.listRequest(question) {
                 return finderMenu(active, surface: surface, elements: elements)
                     ?? stop("I need a visible Finder list.")
@@ -6783,7 +8140,7 @@ extension RealSession {
             work.proof = .literal(value)
             decision = Decision(
                 task: active.info.text, note: "personal.literal", actions: [.type(text: value, into: nil)])
-        case .locate(let phrase):
+        case .locate(let requested):
             if let bridge = work.bridge {
                 guard bridge.valid, bridge.origin?.same(as: surface) == true,
                     bundleIdentifier(pid: target.pid) == WorkflowBridge.editor.bundleId,
@@ -6793,8 +8150,14 @@ extension RealSession {
             }
             guard !fixture, let body = PersonalTextTask.value(surface),
                 Dialogue.safeForMemory(String(body.prefix(40_000))),
-                let row = elements.first(where: { $0.role == "AXTextArea" && $0.enabled && $0.dialog == nil }),
-                PersonalTextTask.locate(phrase, in: body) != nil
+                let row = elements.first(where: { $0.role == "AXTextArea" && $0.enabled && $0.dialog == nil })
+            else { return stop("I couldn't find that exact phrase in the focused document.") }
+            let phrase: String
+            if PersonalTextTask.locate(requested, in: body) != nil { phrase = requested }
+            else if active.verifiedSpeechAt != nil, work.inlineSelection == nil, work.bridge == nil,
+                work.queue.isEmpty, work.bound == nil, !LocalText.has(#"["“”]"#, active.info.text),
+                let found = PersonalTextTask.joinedWords(requested, in: body)
+                    ?? PersonalTextTask.withoutCourtesy(active.info.text, requested: requested, in: body) { phrase = found }
             else { return stop("I couldn't find that exact phrase in the focused document.") }
             if let picked = work.inlineSelection {
                 guard picked.matches(body), picked.value == phrase, surface.shows(picked.revision.id.file) else {
@@ -6864,7 +8227,11 @@ extension RealSession {
         var attempt = 0
         repeat {
             if let failure = interrupted() { return failure }
-            if attempt > 0 { try? await Task.sleep(nanoseconds: 95_000_000) }
+            if attempt > 0 {
+                let ms: UInt64 = !fixture && active.isSingleVoiceLaunch && attempt <= 4 ? 12 : 95
+                try? await Task.sleep(nanoseconds: ms * 1_000_000)
+                if let failure = interrupted() { return failure }
+            }
             attempt += 1
             guard let front = liveFrontApp(), front.pid > 0 || fixture else { continue }
             let app = bundleIdentifier(pid: front.pid)
@@ -6999,6 +8366,12 @@ extension RealSession {
                 lastReason = "I couldn't confirm that \(opened.name) was in front."
                 guard app == opened.bundleId, expected.1 <= 0 || front.pid == expected.1 else { continue }
                 if !work.queue.isEmpty && surface.key.isEmpty { continue }
+                if let binding = active.withLock({ $0.boundWindow }) {
+                    guard binding.pid == front.pid, surface.window?.isSame(as: binding.window) == true,
+                        binding.afterActivation(safe: {
+                            interrupted() == nil && !isSystemPromptShowing() && !IsSecureEventInputEnabled()
+                        }) else { return .blocked(WindowNavigation.clarify) }
+                }
                 work.previous = nil
             case .blank:
                 lastReason = "I couldn't confirm the new blank document. No text was entered."
@@ -7016,6 +8389,12 @@ extension RealSession {
                 else { continue }
                 return deliver(
                     "Entered the text in " + id.file.lastPathComponent + " in Skyfall’s Local Drafts folder.")
+            case .pdfSelection(let item):
+                lastReason = "I couldn't verify the selection in Preview."
+                guard !fixture, work.queue.isEmpty, front.pid == item.owner.pid,
+                    work.source?.same(as: surface) == true, item.confirmed(on: surface)
+                else { continue }
+                return deliver("Selected the " + item.label + " in Preview.")
             case .found(let phrase, let revision):
                 lastReason = "I couldn't verify the selection in TextEdit."
                 guard work.source?.same(as: surface) == true,
@@ -7264,7 +8643,16 @@ extension RealSession {
             && prepared?.origin?.same(as: surface) != true
         let intent: WorkflowIntent
         let fillingSlot = prepared?.needsColumn?.resolve(command, now: current)
-        if let clarified = fillingSlot {
+        let pdfTurn = history.turns.last.flatMap { turn -> (Dialogue.Turn, WorkflowIntent)? in
+            guard app == WorkflowBridge.viewer.bundleId, raw == nil, pageProof == nil,
+                phrase == nil, !active.previewOnly, turn.reply.pdfSource != nil,
+                let follow = LabelAnswer.followUp(command, question: turn.question, reply: turn.reply)
+            else { return nil }
+            return (turn, follow)
+        }
+        if let pdfTurn {
+            intent = pdfTurn.1
+        } else if let clarified = fillingSlot {
             guard prepared?.requestedSelection == nil, prepared?.valid == true else { return reject(lost) }
             intent = clarified
         } else {
@@ -7306,7 +8694,25 @@ extension RealSession {
         var answer = flow.answer
         flow.justCreated = false
         flow.needsColumn = nil
-        if prepared == nil, !history.turns.isEmpty, let previous = history.last {
+        if let (turn, _) = pdfTurn {
+            // Don't retain PDF contents just in case the user needs them.
+            // Re-read the verified file only after an explicit request,
+            // then use the existing workflow's checks before any write.
+            guard let revision = turn.reply.pdfSource, revision.current, surface.shows(revision.id.file),
+                WorkflowBridge.noEdits(surface), !IsSecureEventInputEnabled(),
+                isAllowed(AppPermissionRequest(bundleId: app, name: target.appName), active: active),
+                let document = DocumentInput.fromFile(revision, cancelled: stopped),
+                history.key == surface.scope(document.text),
+                let verified = LabelAnswer.rechecked(turn, document: document),
+                safe(), !isSystemPromptShowing(), !IsSecureEventInputEnabled(),
+                WorkflowBridge.showing(document, in: surface, app: app) else { return reject(lost) }
+            flow.documents = [document]
+            flow.origin = surface
+            flow.history = history
+            flow.originalKey = history.key
+            flow.volatile = true
+            answer = verified
+        } else if prepared == nil, !history.turns.isEmpty, let previous = history.last {
             if app == WorkflowBridge.editor.bundleId, let body = PersonalTextTask.value(surface),
                 history.key == surface.scope(body),
                 let doc = DocumentInput.plain(
@@ -7357,7 +8763,7 @@ extension RealSession {
             let planCount =
                 steps.count + (launch ? 1 : 0) + batches.reduce(0, { $0 + $1.count }) + 1
                 + (intent.destination == .answer ? 0 : 1)
-            guard planCount <= LIVE_MAX_ACTIONS_PER_REQUEST else { return false }
+            guard active.extendsVoiceGoal || planCount <= LIVE_MAX_ACTIONS_PER_REQUEST else { return false }
             if launch { steps.append(.activate(WorkflowBridge.calculator)) }
             steps += batches.indices.map { .arithmetic(math, $0) }
             return true

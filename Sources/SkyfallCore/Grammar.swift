@@ -255,6 +255,14 @@ private func parseCommand(_ lowered: String, original: String) -> Command? {
         break
     }
 
+    // Whole-page movement is two of the executor's half-window units.
+    // Exact phrases only. A conditional or a target label needs planning.
+    let pageWords = lowered.split(separator: " ").map(String.init)
+    if pageWords.count == 4, ["go", "scroll", "move"].contains(pageWords[0]),
+        ["up", "down"].contains(pageWords[1]), ["a", "one", "1"].contains(pageWords[2]),
+        pageWords[3] == "page" {
+        return .scroll(pageWords[1] == "up" ? .up : .down, amount: 2)
+    }
     // Scroll.
     if lowered == "scroll" || lowered.hasPrefix("scroll ") || lowered.hasPrefix("keep scrolling") {
         var rest = lowered
@@ -271,13 +279,15 @@ private func parseCommand(_ lowered: String, original: String) -> Command? {
         remainder = remainder.trimmingCharacters(in: .whitespaces)
         if remainder.hasPrefix("by") {
             let count = String(remainder.dropFirst(2)).trimmingCharacters(in: .whitespaces)
-            if let parsed = Int(count) { amount = parsed }
+            guard let parsed = Int(count), (1...100).contains(parsed) else { return nil }
+            amount = parsed
             remainder = ""
         } else if ["a bit", "a little", "a little bit", "slightly"].contains(remainder) {
             amount = 1
             remainder = ""
-        } else if ["a lot", "way down", "way up", "far"].contains(remainder)
-            || remainder.hasPrefix("a lot") {
+        } else if ["a lot", "way down", "way up", "far"].contains(remainder) {
+            if remainder == "way up" { guard direction != .down else { return nil }; direction = .up }
+            if remainder == "way down" { guard direction != .up else { return nil }; direction = .down }
             amount = 5
             remainder = ""
         } else if remainder == "more" || remainder == "again" {

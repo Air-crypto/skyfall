@@ -52,6 +52,7 @@ public struct SessionSnapshot: Sendable {
     public var performing: ProposedAction?
     /// The answer so far while the model writes it; nil once it is finished.
     public var partialAnswer: String?
+    public private(set) var readout: String?
     /// A confirmation is pending on the proposed action.
     public var confirming: Bool = false
     /// Exact action, target and app shown while confirming.
@@ -162,8 +163,12 @@ public struct SessionSnapshot: Sendable {
     /// live session and the snapshot tests.
     public mutating func apply(_ event: SessionEvent) {
         switch event {
+        case let .readout(text):
+            readout = micEnabled && !confirming && permission == nil
+                && (request == nil || response != nil) ? text : nil
         case let .state(state):
             self.state = state
+            if state != .listening { readout = nil }
             // Keep micEnabled in sync with the state.
             if state == .listening {
                 // It started after all.
@@ -190,12 +195,14 @@ public struct SessionSnapshot: Sendable {
             noticesHidden = false
         case .transcriptFinal:
             transcript = ""
+            readout = nil
         case let .holdingToTalk(holding):
             // The words may come only after the key is up.
             if holdingToTalk, !holding { heardAt = Date() }
             holdingToTalk = holding
             if holding { noticesHidden = false }
         case let .requestStarted(id, text):
+            readout = nil
             request = RequestInfo(id: id, text: text)
             requestedBy = nil
             steps = []
@@ -246,6 +253,7 @@ public struct SessionSnapshot: Sendable {
             guard request?.id == requestId, response == nil else { break }
             partialAnswer = text
         case .confirmRequest:
+            readout = nil
             confirming = true
             performing = nil
         case .confirmResolved:
@@ -267,6 +275,7 @@ public struct SessionSnapshot: Sendable {
             pausedReason = nil
             progress = nil
         case let .error(message):
+            readout = nil
             statusText = message
             statusIsError = true
             errorIsAboutVoice = false
@@ -281,6 +290,7 @@ public struct SessionSnapshot: Sendable {
         case let .actingPolicy(policy):
             self.policy = policy
         case let .permissionRequest(app):
+            readout = nil
             permission = app
             confirming = true
             performing = nil

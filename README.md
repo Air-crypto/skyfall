@@ -14,15 +14,21 @@ Skyfall opens paused. Choose **Start Skyfall** in the menu bar for five minutes 
 2. Review the model terms and download about 3.7 GB of local models. Allow microphone input for speech, screen recording for screen context and Accessibility for actions.
 3. Choose **Start Skyfall** in the menu bar, then **Voice profile… → Start enrollment**. Read the prompts and save your voice. Try **Test my voice** with actions disabled.
 
-Try “Open my calendar.” If a spoken request gets no response, check the last voice result in the menu bar. **Voice profile… → Improve match…** lets you adjust your profile for your usual microphone. [Troubleshooting](docs/build.md#troubleshooting) covers common causes.
+Try “Open my calendar.” If Skyfall misses your voice, open the menu before speaking again. After a close miss, choose **That was me…** within 90 seconds. Check the time and confirm on your Mac only if you were the sole speaker. Repeat your request after saving. The missed command never runs automatically. **Voice profile…** shows the latest result and lets you undo a variation or use **Improve match…** for a different microphone. [Troubleshooting](docs/build.md#troubleshooting) covers common causes.
+
+If someone else gets through, try **Voice profile… → Stricter voice match**. It pauses learned variations and can miss short requests. Use **Test my voice** to try full sentences with actions disabled. Similar voices and recordings can still pass.
 
 The app is self-signed and has no Apple notarization. macOS may block the first launch. Check the download against the release checksum and review [Apple’s advice on opening downloaded apps](https://support.apple.com/en-us/102445) before choosing whether to proceed.
 
-**Updates** come from this repository. Skyfall checks daily while running, verifies the signed feed and disk image, and installs while paused or when you quit. Use **Check for Updates…** in the menu bar or change the defaults in **Settings → About**. Keeping the same app identity and location helps macOS retain permissions. Changing editions or signing certificates can require new grants.
+**Updates** come from this repository. Skyfall checks daily while running, verifies the signed feed and disk image, and installs while paused or when you quit. Use **More → Check for Updates…** in the menu bar or change the defaults in **Settings → About**. Keeping the same app identity and location helps macOS retain permissions. Changing editions or signing certificates can require new grants.
 
 ## Keep talking while Skyfall works
 
 Try “Could you pull up Wikipedia in Safari real quick?” or “Open Calendar, then open Calculator, then bring up Notes.”
+
+With the documents already open, try “Bring up the spreadsheet, then the PDF. What’s the invoice number?” A short pause after a switch can carry the verb forward to “and then the presentation.” A new voice check, the previous window and the order of the steps all have to agree. If you change windows yourself, name the next step in full.
+
+If a step disappears after “then,” try the complete phrase, such as “then switch to the Calendar app.” A one-word destination may give Skyfall too little speech to distinguish you from somebody who joined the conversation.
 
 In hands-free mode, Skyfall listens while acting. When two verified readings agree on a complete step, Skyfall can start an app, open a site or do a self-contained calculation while you continue. It runs one task at a time. Open **Up next** in the menu bar to see waiting tasks. Say “stop” or choose **Cancel Current Request** to cancel pending work. Earlier actions may already have happened.
 

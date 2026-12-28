@@ -42,9 +42,160 @@ import SkyfallVoice
             "speaker: accepted", hit, "rejected owner", miss, "rejected other", unknown, "accepted other",
             falseAccept)
         check(falseAccept == 0 && hit > 0, "speaker tests")
+        let second = SpeakerEncoder(model: base.appendingPathComponent("speaker.onnx"))!
+        let checksInFlight = OwnerVoice.WindowChecks()
+        do {
+            let start = Array(audio[0].prefix(12800))
+            let otherStart = Array(audio[1].prefix(12800))
+            let duplicate = OwnerVoice.WindowChecks()
+            for n in [28800, 43200, 57600] {
+                check(duplicate.checking(.different, progress: true, samples: n, opening: start) == .different,
+                    "every repeated failed opening still blocks a partial")
+            }
+            check(!duplicate.consistent, "weak start prohibits speculative focus")
+            check(duplicate.checking(.different, progress: false, samples: 59000) == .different,
+                "a new mismatch on the final cannot pass")
+            check(duplicate.checking(.matched, progress: false, samples: 59000) == .matched,
+                "one unchanged comparison cannot veto a verified final twice")
+            for observation in [nil, otherStart] as [[Float]?] {
+                let conflict = OwnerVoice.WindowChecks()
+                _ = conflict.checking(.different, progress: true, samples: 28800, opening: start)
+                check(conflict.checking(.different, progress: true, samples: 43200, opening: observation) == .inconsistent,
+                    "a different mismatch vetoes the turn")
+                check(conflict.checking(.matched, progress: false, samples: 45000) == .inconsistent,
+                    "a strong final cannot override two different mismatches")
+            }
+            let split = OwnerVoice.WindowChecks()
+            _ = split.checking(.inconsistent, progress: true, samples: 40000)
+            check(split.checking(.matched, progress: false, samples: 45000) == .inconsistent,
+                "a conflicting interior section still blocks the turn")
+        }
+        // Same length, shifted final window, non-owner, and a matching
+        // recording with a different voice appended. Reuse one live cache.
+        let full = Array((audio[0] + audio[0] + audio[0]).prefix(72000))
+        let other = Array((audio.last! + audio.last! + audio.last!).prefix(72000))
+        let mixed = Array(full.prefix(32000)) + Array(other.suffix(32000))
+        let quick = Array(full.prefix(34000))
+        let guestEnd = Array(quick.dropLast(12800)) + Array(other.prefix(12800))
+        let guestStart = Array(other.prefix(12800)) + Array(quick.dropFirst(12800))
+        for input in [full, full, other, mixed, Array(full.dropFirst(512)), full,
+            quick, guestEnd, quick, guestStart, quick] {
+            let serial = OwnerVoice.liveVerdict(input, encoder: enc, reference: vecs[0])
+            let parallel = await OwnerVoice.parallelVerdict(input, encoder: enc, reference: vecs[0],
+                windows: checksInFlight, windowEncoder: second)
+            check(serial == parallel, "same speaker verdict across parallel and serial paths")
+        }
+        // A different speaker can finish a short command without
+        // producing two complete sentences or 2.7 s of audio.
+        let unrelated = stride(from: 0, through: other.count - 12800, by: 3200)
+            .map { Array(other[$0..<($0 + 12800)]) }
+            .first { clip in
+                guard let v = second.encode(clip) else { return false }
+                return SpeakerEncoder.score(v, vecs[0]) < 0.30
+            }
+        check(unrelated != nil, "recording contains an independent voice")
+        if let unrelated {
+            for parts in [Array(quick.dropLast(12800)) + unrelated, unrelated + Array(quick.dropFirst(12800))] {
+                let verdict = await OwnerVoice.parallelVerdict(parts, encoder: enc, reference: vecs[0],
+                    windows: checksInFlight, windowEncoder: second)
+                check(verdict != .matched, "don't accept a different voice completing a short command")
+            }
+        }
         let file = base.appendingPathComponent("test-" + UUID().uuidString + "/owner.json")
         let gate = OwnerVoice(file: file)
         let one = audio[0]
+        // Force a borderline result without weakening a threshold. The
+        // artificial anchor is only for exercising the opt-in lifecycle.
+        do {
+            struct SyntheticReference: Codable { let model: String; let reference: [Float] }
+            let dir = file.deletingLastPathComponent().appendingPathComponent("variation")
+            let path = dir.appendingPathComponent("owner.json")
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let probe = Array(one.prefix(12800))
+            let v = enc.encode(probe)!
+            var axis = v.map { -$0 * v[0] }
+            axis[0] += 1
+            let other = SpeakerEncoder.normalized(axis)!
+            let reference = zip(v, other).map { $0 * 0.49 + $1 * sqrt(1 - 0.49 * 0.49) }
+            let packed = try JSONEncoder().encode(SyntheticReference(model: SpeakerEncoder.fingerprint, reference: reference))
+            try packed.write(to: path)
+            let t = OwnerVoice(file: path)
+            t.prepare(enc)
+            let start = t.revision
+            check(!(await t.authorize(probe, at: start, progress: true)), "unmatched partial")
+            check(t.missedVoice == nil, "never learn partials")
+            check(!(await t.authorize(probe, at: start)), "miss runs no command")
+            guard let stale = t.missedVoice?.id else { check(false, "review offered"); return }
+            check(!t.learnMiss(UUID()), "wrong offer cannot be saved")
+            check(!(await t.authorize(probe, at: start)), "repeated miss still runs nothing")
+            guard let id = t.missedVoice?.id else { check(false, "new offer"); return }
+            check(id != stale && !t.learnMiss(stale), "stale UI action cannot enroll later speech")
+            check(t.learnMiss(id) && t.learnedCount == 1 && t.missedVoice == nil, "explicit feedback")
+            check(!t.learnMiss(id) && !(t.revision == start), "approval consumed once")
+            check(try Data(contentsOf: path) == packed, "example preserves enrollment and history binding")
+            t.unload()
+            t.prepare(enc)
+            check(t.learnedCount == 1, "reload variations")
+            check(!(await t.authorize(probe, at: start)), "stale authorization")
+            check(!(await t.authorize(probe, at: t.revision, progress: true)), "no early preview from example")
+            check(await t.authorize(probe, at: t.revision), "future full verification uses example")
+            let learned = t.revision
+            check(!t.stricterMatch && t.canLearn, "standard mode by default")
+            check(!t.setStricterMatch(true, at: start), "an old confirmation cannot change the threshold")
+            check(t.setStricterMatch(true, at: learned), "opt in to a stronger match")
+            check(!t.canLearn && t.stricterMatch && t.revision != learned, "invalidate previous matches")
+            check(!(await t.authorize(probe, at: t.revision)), "an example cannot bypass stricter matching")
+            check(t.missedVoice == nil && t.learnedCount == 1, "examples stay saved and paused")
+            t.unload()
+            t.prepare(enc)
+            check(t.stricterMatch && !t.canLearn, "stricter matching survives a restart")
+            check(!t.setStricterMatch(false, at: learned), "an old confirmation cannot lower the threshold")
+            check(t.setStricterMatch(false, at: t.revision), "restore normal matching")
+            check(await t.authorize(probe, at: t.revision), "approved examples work again")
+            check(!(await t.authorize(audio.last!, at: t.revision)), "unrelated clip still rejected")
+            check(!(await t.authorize(probe + audio.last!, at: t.revision)), "handoff still rejected")
+            check(!t.forgetVariations(all: true, at: start), "stale reset denied")
+            check(t.forgetVariations(all: false, at: t.revision) && t.learnedCount == 0, "undo latest example")
+            check(!(await t.authorize(probe, at: t.revision)), "original gate restored")
+            let offer = t.missedVoice?.id
+            check(offer != nil && t.setStricterMatch(true, at: t.revision), "tighten during pending correction")
+            check(t.missedVoice == nil && !t.learnMiss(offer ?? UUID()), "discard previous offer")
+            t.unload()
+            check(t.missedVoice == nil, "pause clears unsaved samples")
+            t.remove()
+            check(!t.stricterMatch && !t.hasProfile, "forget preference on profile removal")
+            // A vector between the normal and stronger cutoffs must be
+            // handled identically in live, prepared and test modes.
+            let near = zip(v, other).map { $0 * 0.63 + $1 * sqrt(1 - 0.63 * 0.63) }
+            try JSONEncoder().encode(SyntheticReference(model: SpeakerEncoder.fingerprint, reference: near))
+                .write(to: path)
+            t.prepare(enc)
+            check(await t.authorize(probe, at: t.revision), "ordinary match before tightening")
+            check(t.setStricterMatch(true, at: t.revision), "enable stronger threshold")
+            check(!(await t.authorize(probe, at: t.revision, progress: true)), "strong threshold on progress")
+            check(!(await t.authorize(probe, at: t.revision, progress: true, preparing: true)),
+                "strong threshold on preparation")
+            check(!(await t.verifiesTail(probe, at: t.revision, using: enc, focusContext: probe)),
+                "strong threshold on switches")
+            check(!(await t.authorize(probe, at: t.revision, windows: .init(), windowEncoder: second)),
+                "strong threshold on full audio")
+            t.test()
+            _ = await t.authorize(probe, at: t.revision)
+            check(t.lastMatch == false && t.lastCheck == OwnerVoice.Verdict.uncertain.summary,
+                "test mode explains the stronger check")
+            check(t.missedVoice == nil, "no request to weaken stricter checking")
+            t.cancel()
+            t.remove()
+            try JSONEncoder().encode(SyntheticReference(model: SpeakerEncoder.fingerprint, reference: v))
+                .write(to: path)
+            t.prepare(enc)
+            check(t.setStricterMatch(true, at: t.revision), "tighten for known matching audio")
+            check(await t.authorize(probe, at: t.revision), "a strong match still runs")
+            check(await t.verifiesTail(probe, at: t.revision, using: enc, focusContext: probe),
+                "a strong fresh voice can still switch")
+            t.remove()
+        }
         gate.prepare(enc)
         check(!(await gate.authorize(one, at: gate.revision)), "locked")
         gate.begin()

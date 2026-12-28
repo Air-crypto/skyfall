@@ -143,6 +143,22 @@ public struct SherpaModelPaths {
     }
 }
 
+/// Offsets refer to the original 16 kHz samples, excluding decoder padding.
+/// The native result is destroyed before the transcript leaves the recognizer.
+public struct RecognizedSpeech: Sendable {
+    public struct Token: Sendable {
+        public let text: String
+        public let sample: Int
+
+        public init(text: String, sample: Int) {
+            self.text = text
+            self.sample = sample
+        }
+    }
+    public let text: String
+    public let tokens: [Token]
+}
+
 public final class SherpaRecognizer {
     public let library: SherpaLibrary
     public let model: SherpaModel
@@ -227,14 +243,29 @@ public final class SherpaRecognizer {
 
     /// Decode one utterance (mono float samples at 16 kHz).
     public func transcribe(_ samples: [Float]) throws -> String {
-        guard !samples.isEmpty else { return "" }
+        try decode(samples, edgeSamples: Self.edgeSilenceSamples, timed: false).text
+    }
+
+    /// These snapshots have to agree before use. Preserve full padding on
+    /// the final recognition and any preview eligible to become the final.
+    public func transcribeProgress(_ samples: [Float]) throws -> String {
+        try decode(samples, edgeSamples: 3200, timed: false).text
+    }
+
+    public func timedTranscript(_ samples: [Float], progress: Bool) throws -> RecognizedSpeech {
+        try decode(samples, edgeSamples: progress ? 3200 : Self.edgeSilenceSamples, timed: true)
+    }
+
+    private func decode(_ samples: [Float], edgeSamples: Int, timed: Bool) throws -> RecognizedSpeech {
+        let empty = RecognizedSpeech(text: "", tokens: [])
+        guard !samples.isEmpty else { return empty }
         // Parakeet mishears or drops words at the very edge of the audio, and
         // now and then writes English in another alphabet: give it silence on
         // both sides (with the longer lead-in, on real commands: 17.8 % ->
         // 12.7 % and 16.9 % -> 14.5 % wrong words).
-        let edge = [Float](repeating: 0, count: model == .parakeet ? Self.edgeSilenceSamples : 0)
+        let edge = [Float](repeating: 0, count: model == .parakeet ? edgeSamples : 0)
         return try (edge + samples + edge).withUnsafeBufferPointer { buffer in
-            guard let base = buffer.baseAddress else { return "" }
+            guard let base = buffer.baseAddress else { return empty }
             var stream: OpaquePointer?
             stream = library.createOfflineStream(handle)
             guard let stream else { throw SkyfallVoiceError("CreateOfflineStream failed") }
@@ -245,8 +276,21 @@ public final class SherpaRecognizer {
                 throw SkyfallVoiceError("GetOfflineStreamResult failed")
             }
             defer { library.destroyOfflineRecognizerResult(result) }
-            guard let text = result.pointee.text else { return "" }
-            return String(cString: text)
+            guard let text = result.pointee.text else { return empty }
+            let plain = RecognizedSpeech(text: String(cString: text), tokens: [])
+            guard timed, model == .parakeet, (1...1024).contains(result.pointee.count),
+                let times = result.pointee.timestamps, let pieces = result.pointee.tokens_arr
+            else { return plain }
+            var tokens = [RecognizedSpeech.Token]()
+            for index in 0..<Int(result.pointee.count) {
+                let seconds = times[index]
+                guard let piece = pieces[index], seconds.isFinite, seconds >= 0,
+                    seconds <= Float(buffer.count) / 16000 + 0.5 else { return plain }
+                let sample = min(samples.count, max(0, Int(seconds * 16000) - edge.count))
+                guard sample >= (tokens.last?.sample ?? 0) else { return plain }
+                tokens.append(.init(text: String(cString: piece), sample: sample))
+            }
+            return RecognizedSpeech(text: plain.text, tokens: tokens)
         }
     }
 }

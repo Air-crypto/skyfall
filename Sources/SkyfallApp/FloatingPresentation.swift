@@ -64,6 +64,15 @@ struct FloatingPresentation: Equatable {
                 || (s.heardAt.map { now.timeIntervalSince($0) < 2.0 } == true && attending))
         let listening = l10n.string("state.listening", table: .session).replacingOccurrences(of: "…", with: "")
         let active = s.isActive(now: now)
+        if let answer = s.readout, !answer.isEmpty, s.micEnabled, !s.holdingToTalk,
+            !s.awaitsPhrase, !bar.pushToTalk, !bar.typing, !closed, !s.confirming, !s.paused,
+            s.permission == nil, (s.request == nil || s.response != nil), !s.statusIsError {
+            p.phase = .listening
+            p.title = "Checking…"
+            p.caption = answer
+            p.button = .mute
+            return p
+        }
         let reading = !bar.typing && Self.reading(s, at: now)
         let waiting = s.proposedAction?.kind == .ask && active
         let hasTask =

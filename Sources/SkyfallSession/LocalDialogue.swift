@@ -17,7 +17,20 @@ struct Dialogue: Sendable {
         var offset: Int?
         var code: String?
         var calculation: LocalCalculation?
+        // Only completed in-memory replies can continue as mental math.
+        // A result read from Calculator still needs a matching display.
+        var answerOnlyMath = false
+        static func mentalMath(_ calculation: LocalCalculation) -> Self {
+            var reply = Self(calculation.detail, calculation: calculation)
+            reply.answerOnlyMath = true
+            return reply
+        }
         var quantity: Decimal?
+        // A short-lived column name and grid fingerprint, never persisted.
+        var visibleTotal: VisibleTotal.Context?
+        // A label read in Preview can be checked against the same local
+        // file on an explicit follow-up. Never serialize this receipt.
+        var pdfSource: FileRevision?
         // Token from the current, unchanged document. Never persisted.
         var eventStart: NamedSchedule.Anchor?
         var adjustments: [Decimal]?
@@ -210,6 +223,7 @@ struct LocalQuestion {
             #"^(?:show|explain|give me|how did you get|give me the|what was) (?:your |the |that )?(?:work|calculation|result|steps|answer|number)$"#,
             q), let math = history.lastMath
         {
+            if history.last?.answerOnlyMath == true { return .mentalMath(math) }
             return .init(math.detail, calculation: math)
         }
         if LocalText.has(
@@ -240,6 +254,7 @@ struct LocalQuestion {
         if Dialogue.sourceRequest(raw) { return relatedLines() }
         if let answer = shortAnswer() { return answer }
         if text.isEmpty { return nil }
+        if let answer = LabelAnswer.find(raw, in: text) { return answer }
         if let answer = absentStorageSubject() { return answer }
         if let answer = factualBrief() { return answer }
         if let answer = ledger() { return answer }

@@ -129,6 +129,9 @@ final class DuringRead: Model {
     var loadMs: Double = 0
     var hook: (() -> Void)?
     var interpretation: String?
+    var labelScores: [Double] = []
+    var scoreQuestions: [String] = []
+    var onScore: (() -> Void)?
     var calls = 0
     func ensureReady() throws -> Double { 0 }
     func prepare(_ elements: [ModelElement]) throws -> Double { 0 }
@@ -136,6 +139,13 @@ final class DuringRead: Model {
         throw SkyfallError("not used")
     }
     func ground(image: URL, target: String) throws -> GroundPoint { throw SkyfallError("not used") }
+    func judge(instructions: String, question: String, answers: [String]) throws -> [Double] {
+        guard answers == SpokenIntent.allCases.map(\.rawValue) else { throw SkyfallError("not used") }
+        precondition(SpokenIntent.prefix == "<|turn>system\n" + instructions + "<turn|>\n<|turn>user\n")
+        scoreQuestions.append(question)
+        onScore?()
+        return labelScores
+    }
     func generate(_ prompt: String, maxTokens: Int) throws -> String {
         if prompt.hasPrefix("You interpret a single utterance") {
             calls += 1
@@ -356,6 +366,22 @@ final class OwnerTimes: @unchecked Sendable {
                       && result.hasPrefix("completed"), "website " + text, result)
             }
         }
+        if let expected = AppIndex.shared.currentBrowser() {
+            let browser = Rig()
+            browser.note("Unrelated text")
+            browser.driver.liveAppOpener = { [weak browser] candidate in
+                guard let browser, candidate == expected else { return LiveOpenedApp(ok: false) }
+                browser.opened.append(candidate.name)
+                browser.app = candidate.name
+                browser.bundle = candidate.bundleId
+                browser.pid = 1_500_043
+                browser.driver.targetOverride = TargetInfo(appName: candidate.name, pid: browser.pid, location: "New Tab")
+                return LiveOpenedApp(ok: true, pid: browser.pid)
+            }
+            let result = await browser.run("Um, can you also bring up my browser real quick?", ownerAt: .now)
+            check(browser.opened == [expected.name] && browser.links.isEmpty && browser.poster.events.isEmpty,
+                "respect system default without opening a URL", result)
+        }
         for spoken in [false, true] {
             let natural = Rig(), model = DuringRead()
             natural.note("Unrelated text")
@@ -363,6 +389,58 @@ final class OwnerTimes: @unchecked Sendable {
             natural.driver.modelOverride = model
             let response = await natural.run("It'd be great to have my Calendar in front of me.", ownerAt: spoken ? .now : nil)
             check(model.calls == 1 && natural.opened == ["Calendar"], "model retry reached launcher", response)
+        }
+        do {
+            let text = "Could you get Calendar up for me?"
+            for scores in [[0.97, 0.01, 0.01, 0.005, 0.005], [0.01, 0.97, 0.01, 0.005, 0.005],
+                [0.45, 0.45, 0.04, 0.03, 0.03], []] {
+                let natural = Rig(), model = DuringRead()
+                natural.note("Open Maps instead")
+                model.labelScores = scores
+                model.interpretation = "APP|Calendar"
+                natural.driver.modelOverride = model
+                let response = await natural.run(text, ownerAt: .now)
+                check(natural.opened == ["Calendar"] && model.scoreQuestions == [SpokenIntent.question(text)]
+                    && model.calls == (scores.first == 0.97 ? 0 : 1) && natural.poster.events.isEmpty,
+                    "score a literal target, fall back on uncertainty", response)
+            }
+            let ambiguous = Rig(), model = DuringRead()
+            ambiguous.folder(["Calendar.txt"])
+            ambiguous.driver.modelOverride = model
+            model.labelScores = [0.97, 0.01, 0.01, 0.005, 0.005]
+            let response = await ambiguous.run(text, ownerAt: .now)
+            check(ambiguous.opened.isEmpty && ambiguous.poster.events.isEmpty,
+                "a score cannot override a Finder conflict", response)
+            var cancelled = false
+            model.onScore = { cancelled = true }
+            model.calls = 0
+            let stopped = LocalInterpretation.interpret(text, model: model, allowScore: true) { cancelled }
+            check(stopped == nil && cancelled && model.calls == 0, "stop during scoring, no retry")
+            model.scoreQuestions = []
+            model.onScore = nil
+            let speed = LocalInterpretation.interpret(text, model: model, allowScore: true, prepared: .app) { false }
+            check(speed != nil && model.scoreQuestions.isEmpty && model.calls == 0,
+                "verified matching score needs no second inference")
+            let replaced = LocalInterpretation.interpret(text, model: model, allowScore: true, prepared: .app) { true }
+            check(replaced == nil && model.scoreQuestions.isEmpty && model.calls == 0,
+                "replacement stops a verified cached decision")
+            let otherTask = LocalInterpretation.interpret("Please keep Music closed.", model: model,
+                allowScore: true, prepared: .app) { false }
+            check(otherTask == nil, "a prepared label cannot override the actual task")
+            model.calls = 0
+            _ = LocalInterpretation.interpret("Hey Sam, get Calendar up", model: model, allowScore: true) { false }
+            check(model.scoreQuestions.isEmpty && model.calls == 0, "aside never reaches classification")
+            for (words, reply) in [("Could you add an alarm in Clock?", "APP|Clock"),
+                ("Can you see the Calculator?", "APP|Calculator"),
+                ("Can you see my Mail window?", "APP|Mail"),
+                ("Please keep Mail closed.", "APP|Mail"),
+                ("Can you check a time in Calendar?", "APP|Calendar"),
+                ("Could you change the text size in Safari?", "APP|Safari"),
+                ("Would you check the time in Clock?", "APP|Clock")] {
+                model.interpretation = reply
+                let response = LocalInterpretation.interpret(words, model: model, allowScore: true) { false }
+                check(response == nil, "do not turn another task into a launch", words)
+            }
         }
         let conflict = Rig(), proposed = DuringRead()
         conflict.folder(["Calendar.txt"])
@@ -633,6 +711,8 @@ final class OwnerTimes: @unchecked Sendable {
                 "I told him to open Calculator.", "What's up?", "How are you?", "Can you pass the salt?",
                 "Do you want to grab lunch?", "Could you open the door?", "We should open a file later.",
                 "Did you see that?", "I was going to click the button.",
+                "When I say open Calculator, it should open the app.",
+                "If you tell Skyfall to open Calendar it'll do it.",
             ] {
                 let before = isolated.session.snapshot.request?.id
                 isolated.driver.processDecodedFinal(words, decodeMs: 1, started: 0, ownerAt: base)

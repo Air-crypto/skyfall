@@ -33,7 +33,7 @@ extension OrderedMath {
             n = m[1]
             replace = !m[2].isEmpty
         } else if let m = LocalText.match(
-            #"^(?:split|share|divide) (?:that|it|this)(?: up)? (?:evenly |equally )?(.+?) (?:ways|equal ways)(?: (instead))?$"#,
+            #"^(?:and )?(?:if we )?(?:split|share|divide) (?:that|it|this)(?: up)? (?:evenly |equally )?(.+?) (?:ways|equal ways)(?: (instead))?$"#,
             s)
         {
             n = m[1]

@@ -44,6 +44,10 @@ public enum TargetReader {
     /// `excludePid` skips Skyfall's own panels when they somehow end up
     /// frontmost.
     public static func read(excludePid: Int32? = nil) async -> TargetInfo {
+        await read(excludePid: excludePid, includeTitle: true)
+    }
+
+    static func read(excludePid: Int32?, includeTitle: Bool) async -> TargetInfo {
         var app: NSRunningApplication? = NSWorkspace.shared.frontmostApplication
         if let excludePid, app?.processIdentifier == excludePid {
             // Skyfall can be frontmost only transiently: the request field's
@@ -61,6 +65,9 @@ public enum TargetReader {
             return TargetInfo(appName: "unknown", pid: 0)
         }
         let pid = Int32(app.processIdentifier)
+        if !includeTitle {
+            return TargetInfo(appName: app.localizedName ?? "unknown", pid: pid)
+        }
         return TargetInfo(
             appName: app.localizedName ?? "unknown",
             pid: pid,

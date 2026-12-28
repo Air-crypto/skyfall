@@ -5,6 +5,8 @@ import Foundation
         let pairs = [
             ("Add 37 and 58", "95"), ("Multiply 12 by 7", "84"), ("Multiply twelve by seven.", "84"),
             ("Open Calculator and add 126 and 89", "215"),
+            ("Calculate what is eight times twelve.", "96"),
+            ("Compute, how much is 15% of 240?", "36"),
             ("Open Calculator and add 47 and 28, then multiply the result by 3.", "225"),
             ("Multiply the result by three.", "252"), ("add 10 to it", "94"), ("double that", "168"),
             ("split in half", ""), ("subtract 4 from that", "80"), ("what is 12.25 * 2?", "24.5"),

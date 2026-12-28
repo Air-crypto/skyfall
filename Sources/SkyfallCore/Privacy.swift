@@ -54,6 +54,35 @@ public struct FocusedField: Sendable, Equatable {
 
 private let focusedFieldLock = NSLock()
 
+/// Read the window identity and password-field status for a reversible
+/// foreground switch. Batch the AX requests without reading field labels,
+/// values or browser contents. Never retain a result across switches.
+public func standardFocusWindow(pid: pid_t, single: Bool) -> AXRef? {
+    guard pid > 0, AXIsProcessTrusted() else { return nil }
+    let root = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(root, 0.06)
+    let application = axCopyAttributes(root, ["AXWindows", "AXFocusedWindow", "AXFocusedUIElement"])
+    func node(_ value: CFTypeRef?) -> AXUIElement? {
+        guard let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return unsafeDowncast(value, to: AXUIElement.self)
+    }
+    guard let windows = application["AXWindows"] as? [AXUIElement], !windows.isEmpty,
+        !single || windows.count == 1,
+        let window = node(application["AXFocusedWindow"]) ?? (windows.count == 1 ? windows[0] : nil),
+        windows.contains(where: { CFEqual($0, window) }) else { return nil }
+    let fields = axCopyAttributes(window, ["AXSubrole", "AXMinimized", "AXModal", "AXFullScreen", "AXSheets"])
+    guard fields["AXSubrole"] as? String == "AXStandardWindow",
+        fields["AXMinimized"] as? Bool == false, fields["AXModal"] as? Bool != true,
+        fields["AXFullScreen"] as? Bool != true,
+        (fields["AXSheets"] as? [AXUIElement] ?? []).isEmpty else { return nil }
+    if let element = node(application["AXFocusedUIElement"]) {
+        let focus = axCopyAttributes(element, ["AXRole", "AXSubrole"])
+        guard let role = focus["AXRole"] as? String,
+            !isSecureField(role: role, subrole: focus["AXSubrole"] as? String) else { return nil }
+    }
+    return AXRef(window)
+}
+
 /// Read the focused UI element of `pid`, or of the frontmost app.
 public func focusedField(pid: pid_t? = nil) -> FocusedField? {
     focusedFieldLock.lock()

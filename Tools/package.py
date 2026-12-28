@@ -21,8 +21,8 @@ IDENTIFIER = "local.skyfall.personal.v2"
 APP = BUILD / "Skyfall.app"
 
 
-VERSION = "0.4.2"
-BUILD_NUMBER = 103
+VERSION = "0.4.3"
+BUILD_NUMBER = 104
 
 
 def metadata():

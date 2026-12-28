@@ -71,6 +71,46 @@ struct LivePageAnchor: Sendable, Equatable {
     let element: AXRef
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.element.isSame(as: rhs.element) }
 }
+
+/// Only a single, explicit viewport move. A named target, compound
+/// instruction or ambiguous direction still goes through the full planner.
+struct PageScroll: Equatable {
+    var direction: Direction
+    var amount: Int
+
+    static func request(_ raw: String) -> PageScroll? {
+        guard raw.utf8.count < 180, !raw.contains(where: \.isNewline),
+            LocalText.has(#"\b(?:scroll|(?:go|move) (?:back )?(?:up|down))\b"#, raw) else { return nil }
+        var text = LocalText.request(NaturalRequest.normalize(raw))
+        text = LocalText.replace(#"^(?:(?:uh+|um+|erm+)[, ]+){1,2}"#, text)
+        text = LocalText.replace(#"^(scroll|move|go)[, ]+(?:(?:uh+|um+|erm+)[, ]+){1,2}"#, text, "$1 ")
+        text = LocalText.replace(#"^(scroll|move|go) back (?=(?:up|down)\b)"#, text, "$1 ")
+        text = LocalText.replace(#",? (?:for me|please)$"#, text)
+        if let m = LocalText.match(#"^(?:scroll|move|go) (up|down) (?:a little(?: bit)?|a bit)$"#, text) {
+            text = "scroll " + m[1] + " by 1"
+        }
+        guard LocalText.has(#"^(?:scroll|move|go) (?:up|down)(?: |$)"#, text),
+            case .single(.scroll(let direction, let amount)) = SkyfallCore.parseRequest(text),
+            (1...5).contains(amount) else { return nil }
+        return PageScroll(direction: direction, amount: amount)
+    }
+
+    /// A lost focus race must never scroll another window. Bind the
+    /// pointer to the known front tab's content, not its toolbar or popup.
+    static func covers(_ point: CGPoint, in page: LivePageAnchor, pid: pid_t) -> Bool {
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(),
+            Float(point.x), Float(point.y), &hit) == .success, var node = hit else { return false }
+        for _ in 0..<36 {
+            var found: pid_t = 0
+            guard AXUIElementGetPid(node, &found) == .success, found == pid else { return false }
+            if CFEqual(page.element.element, node) { return true }
+            guard let parent = PersonalCommands.node(PersonalCommands.attr(node, "AXParent")) else { return false }
+            node = parent
+        }
+        return false
+    }
+}
 struct DocumentInput: Sendable, Equatable {
     static let pictures: Set<String> = ["jpg", "jpeg", "png", "heic"]
     static let extensions = pictures.union(["pdf", "txt", "md", "csv", "tsv"])
@@ -236,6 +276,65 @@ struct DocumentInput: Sendable, Equatable {
     /// Reads static text from one front web area. No form values, alternate
     /// tabs, nested web views, DOM scripting, background fetches or clipboard.
     static func web(_ surface: PersonalSurface, testing: Bool = false) -> DocumentInput? {
+        inspectWeb(surface, testing: testing, identityOnly: false)
+    }
+
+    /// Read only the front tab identity, never its forms, links or page body.
+    static func frontPage(_ surface: PersonalSurface) -> (URL, LivePageAnchor)? {
+        guard let doc = inspectWeb(surface, testing: false, identityOnly: true),
+            let url = doc.webLocation, let anchor = doc.webAnchor else { return nil }
+        return (url, anchor)
+    }
+
+    /// A title question is independent of the size of the document. Do not
+    /// crawl the article or extract form fields for this read-only request.
+    static func idleTitleQuestion(_ raw: String) -> String? {
+        guard raw.utf8.count <= 216, !raw.contains(where: \.isNewline),
+            let m = LocalText.match(#"^wait (?:a |one )?(?:sec|second|moment)[,.! ]+(.{6,170})$"#, raw),
+            asksForPageTitle(m[1]) else { return nil }
+        return m[1]
+    }
+
+    static func asksForPageTitle(_ raw: String) -> Bool {
+        guard raw.utf8.count <= 220, !raw.contains(where: \.isNewline) else { return false }
+        let request = LocalText.replace(#" (?:right )?now$"#, LocalText.request(OwnerRequest.withoutAddress(raw)))
+        let page = #"(?:this |the (?:current |active |front )?)(?:web ?page|website|page|(?:browser )?tab)(?: i(?:'m|’m| am) (?:looking at|on))?"#
+        let query = #"(?:(?:tell|show) me )?what(?:'s|’s| is) "#
+        let title = #"(?:the )?(?:name|title) of "# + page
+        return LocalText.has(#"^(?:"# + query + "(?:" + title + "|" + page + #" called)"#
+            + #"|(?:read(?: me)?|tell me|show me) "# + title
+            + #"|(?:what|which) (?:web ?page|page|website|tab) am i (?:on|looking at))$"#, request)
+    }
+
+    /// A short orientation question can be answered from the identity of
+    /// the current tab. An article summary still requires the page body.
+    static func asksForTabTopic(_ raw: String) -> Bool {
+        guard raw.utf8.count <= 150, !raw.contains(where: \.isNewline) else { return false }
+        let words = LocalText.request(OwnerRequest.withoutAddress(raw))
+        return LocalText.has(#"^(?:tell me )?what(?:'s| is) (?:this|the (?:active|current|front)) (?:browser )?tab about$"#, words)
+    }
+
+    static func safePageTitle(_ title: String) -> String? {
+        guard title.count <= 220, Dialogue.safeForMemory(title),
+            !title.unicodeScalars.contains(where: {
+                $0.properties.generalCategory == .format || CharacterSet.controlCharacters.contains($0)
+            }), !LocalText.has(#"\b(?:private|incognito|passwords?|sign[ -]?in|log[ -]?in)\b|://|\b[0-9]{6,}\b"#, title)
+        else { return nil }
+        let value = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
+    }
+
+    static func pageTitle(_ surface: PersonalSurface) -> String? {
+        guard let (url, anchor) = frontPage(surface), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+            let window = surface.window, !surface.title.isEmpty,
+            let title = safePageTitle(PersonalCommands.attr(anchor.element.element, "AXTitle") as? String
+                ?? surface.title),
+            PersonalCommands.attr(window.element, "AXTitle") as? String == surface.title,
+            let (after, current) = frontPage(surface), after == url, anchor == current else { return nil }
+        return title
+    }
+
+    private static func inspectWeb(_ surface: PersonalSurface, testing: Bool, identityOnly: Bool) -> DocumentInput? {
         guard !surface.dialog, let w = surface.window,
             let app = NSRunningApplication(processIdentifier: surface.pid),
             let bundle = app.bundleIdentifier,
@@ -259,8 +358,10 @@ struct DocumentInput: Sendable, Equatable {
             "AXPasswordField", "AXComboBox", "AXRadioButton", "AXCheckBox", "AXSwitch", "AXSlider", "AXListBox",
             "AXScrollBar", "AXTabGroup", "AXSheet", "AXDialog", "AXForm", "AXSearchField",
         ]
+        var incomplete = false
         func find(_ e: AXUIElement, depth: Int) {
-            guard depth < 20, areas.count < 2, allowed() else { return }
+            guard areas.count < 2, !incomplete else { return }
+            guard depth < 20, allowed() else { incomplete = identityOnly; return }
             let r = role(e)
             if r == "AXWebArea" {
                 areas.append(e)
@@ -271,9 +372,20 @@ struct DocumentInput: Sendable, Equatable {
             {
                 return
             }
-            for c in children(e).prefix(52) { find(c, depth: depth + 1) }
+            let list = children(e)
+            if identityOnly && list.count > 52 { incomplete = true; return }
+            for c in list.prefix(52) { find(c, depth: depth + 1) }
         }
         find(w.element, depth: 0)
+        // Direct search skips the normal AX walk. Chromium can expose
+        // only its toolbar until that walk asks for the page. Use the
+        // same reversible, per-launch request and retry on the next poll.
+        if identityOnly, areas.isEmpty, !incomplete, let url = surface.document,
+            SearchProvider.current(url) != nil,
+            NSWorkspace.shared.frontmostApplication?.processIdentifier == surface.pid {
+            _ = WebAccessibility.shared.wake(pid: surface.pid)
+            return nil
+        }
         guard areas.count == 1, let root = areas.first, let u = webURL(root) ?? surface.document,
             ["file", "http", "https"].contains(u.scheme?.lowercased() ?? ""), u.user == nil, u.password == nil,
             PersonalCommands.attr(root, "AXBusy") as? Bool != true
@@ -281,6 +393,11 @@ struct DocumentInput: Sendable, Equatable {
         guard let window = PersonalCommands.node(PersonalCommands.attr(root, "AXWindow")),
             w.isSame(as: AXRef(window))
         else { return nil }
+        if identityOnly {
+            guard !incomplete, webURL(root) == u, surface.document == nil || surface.document == u,
+                PersonalCommands.attr(root, "AXHidden") as? Bool != true else { return nil }
+            return .init(label: "", text: "", webLocation: u, webAnchor: LivePageAnchor(element: AXRef(root)))
+        }
         var words = [String]()
         var size = 0
         var exceeded = false

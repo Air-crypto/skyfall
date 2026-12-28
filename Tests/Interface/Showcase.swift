@@ -187,14 +187,33 @@ struct Poster: View {
     }
 }
 // A static guide using the same presentation views as the app, with a
-// cropped illustration of the two menu commands. All screen content is fake.
+// Illustration of the two menus. All screen content is synthetic.
 struct PowerPoster: View {
     private let ink = Color(red: 0.09, green: 0.13, blue: 0.19)
     private var hairline: some View {
         RoundedRectangle(cornerRadius: 16).strokeBorder(ink.opacity(0.09), lineWidth: 0.8)
     }
+    private func menuRow(_ title: String, _ symbol: String?, _ trailing: String = "") -> some View {
+        HStack(spacing: 8) {
+            Group {
+                if let symbol { Image(systemName: symbol) }
+                else { Color.clear }
+            }.frame(width: 16, height: 15)
+            Text(verbatim: title)
+            Spacer()
+            if trailing == ">" {
+                Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
+            } else {
+                Text(verbatim: trailing).opacity(0.65)
+            }
+        }
+        .font(.system(size: 14))
+        .frame(height: 24)
+    }
     private func menu(_ live: Bool) -> some View {
         let icon = live ? "waveform.circle.fill" : "pause.circle"
+        let rule = Rectangle().fill(live ? Color.white.opacity(0.2) : ink.opacity(0.14))
+            .frame(height: 0.7).padding(.vertical, 6)
         return ZStack(alignment: .topTrailing) {
             Sky(night: live)
             HStack(spacing: 13) {
@@ -216,15 +235,20 @@ struct PowerPoster: View {
                 Text(live ? "Listening · Pauses in 4:32" : "Paused · Microphone off")
                     .font(.system(size: 13)).padding(.top, 6)
                     .foregroundStyle(live ? Color.white.opacity(0.78) : ink.opacity(0.68))
-                Rectangle().fill(live ? Color.white.opacity(0.2) : ink.opacity(0.14)).frame(height: 0.7).padding(
-                    .vertical, 10)
-                Text(live ? "Show Skyfall" : "Voice profile…")
-                    .font(.system(size: 14)).padding(.bottom, 9)
-                    .foregroundStyle(live ? Color.white : ink.opacity(0.48))
-                Text(live ? "Voice profile…" : "Voice commands…")
-                    .font(.system(size: 14)).padding(.bottom, 13)
-                    .foregroundStyle(live ? Color.white : ink)
+                    .padding(.bottom, 5)
+                if live {
+                    menuRow("Type a request…", "keyboard")
+                    menuRow("Mute microphone", "mic.slash")
+                    menuRow("Voice profile…", "person.wave.2")
+                }
+                rule
+                menuRow("History & drafts", "clock.arrow.circlepath", ">")
+                menuRow("Settings…", "gearshape", "⌘,")
+                menuRow("More", "ellipsis.circle", ">")
+                rule
+                menuRow("Quit", nil, "⌘Q").padding(.bottom, 7)
             }
+            .foregroundStyle(live ? Color.white : ink)
             .frame(width: 208, alignment: .leading)
             .padding(.horizontal, 16)
             .background(
@@ -236,7 +260,7 @@ struct PowerPoster: View {
             .shadow(color: ink.opacity(0.24), radius: 9, y: 4)
             .padding(.trailing, 18).padding(.top, 34)
         }
-        .frame(width: 411, height: 190)
+        .frame(width: 411, height: 316)
         .clipShape(RoundedRectangle(cornerRadius: 16))
         .overlay(hairline)
     }

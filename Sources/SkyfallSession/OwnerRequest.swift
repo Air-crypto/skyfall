@@ -7,10 +7,30 @@ import SkyfallCore
 enum OwnerRequest {
     typealias Instant = ContinuousClock.Instant
     static func withoutAddress(_ text: String) -> String {
-        LocalText.replace(
+        let stripped = LocalText.replace(
             #"^\s*(?:(?:hey|hi|okay|ok)[,!.]?\s+)?sky ?fall(?:[,!.:]\s*|\s+|$)"#, text)
+        // A greeting alone does not identify an addressee. Strip it only
+        // before an immediate, explicit navigation request. In particular
+        // leave "Hey Jan, ...", "Hey, are you ...?" and quoted speech intact.
+        return withoutGreeting(stripped)
     }
-    private static let actions: Set<String> = [
+
+    static func withoutGreeting(_ text: String) -> String {
+        guard text.utf8.count <= 400, !text.contains(where: \.isNewline) else { return text }
+        // A leading hesitation can change from "uh" to "ah" on the
+        // final decode. Restrict it to full navigation questions for an
+        // identified app. Do not drop a person's name or a negation.
+        if text.prefix(2).lowercased() == "ah",
+            let m = LocalText.match(#"^ah+[, ]+((?:can|could|would|will) you .{2,144})$"#, text),
+            PersonalIntent.independentApp(NaturalRequest.normalize(m[1])) != nil { return m[1] }
+        guard text.prefix(3).lowercased() == "hey" else { return text }
+        if NaturalRequest.framedSwitch(text) != nil {
+            return LocalText.replace(#"^hey[, ]+"#, text)
+        }
+        return LocalText.replace(
+            #"^hey[,! ]+(?=(?:(?:(?:can|could|would) (?:you|we|i)|i(?:['’]d| would) (?:like|love) to|please|just|also) ){0,3}(?:open|launch|switch|bring up|pull up|go (?:back|to)|get back to|show me|look (?:for|up)|search|visit|navigate to)\b)"#, text)
+    }
+    static let actions: Set<String> = [
         "open", "close", "launch", "activate", "quit", "minimize", "minimise", "maximize", "maximise",
         "navigate", "reload", "refresh", "scroll", "zoom", "click", "press", "tap", "select", "highlight",
         "type", "paste", "copy", "cut", "undo", "redo", "save", "export", "drag", "resize", "collapse",
@@ -30,13 +50,88 @@ enum OwnerRequest {
         "conversation", "memory", "recall", "shorter", "longer", "calculation", "code", "summary",
     ]
 
+    /// A command can be audible inside somebody's reported speech. Require
+    /// a reporting frame at the start, never search the payload of a user
+    /// instruction for mentions of "said" or an application name.
+    static func reportsInstruction(_ words: String) -> Bool {
+        guard words.utf8.count < 1800, LocalText.has(#"\b(?:say|said|says|saying|ask|asks|asked|tell|told)\b"#, words)
+        else { return false }
+        let subject = #"(?:she|he|we|they|someone|anyone|[a-z]{2,20})"#
+        let frame = #"^(?:(?:well|so|hey|uh|um|okay|sorry|then|and|like|for example) ){0,4}(?:(?:did|does|would|can|could) "# + subject
+            + #" (?:say|ask|tell)|(?:i|we|he|she|they) (?:heard|hear) [a-z]{2,20} (?:say|ask|tell)|"# + subject
+            + #" (?:said|says|asked|told|was saying)|(?:if|when|whenever) "# + subject
+            + #" (?:say|says|said|ask|asks|asked|tell|told)) (?:(?:me|you|us|her|him|them|to|that|just|hey|okay) ){0,4}"#
+        return LocalText.has(frame + #"(?:sky ?fall|please|(?:can|could|would|will) you|open|bring|switch|launch|go|take|pull|visit|show|search|look|check|read|repeat|select|find|scroll|click|press|close|type|write|save|send|delete|run|calculate|turn|stop|cancel)\b"#, LocalText.folded(words))
+    }
+
     /// Reject unambiguous conversation before planning, including a command
     /// quoted to a friend. This runs before correction and fragment joining.
     static func sayingToSomeoneElse(_ text: String) -> Bool {
-        let spoken = RequestGate.stripPreamble(text)
+        let spoken = withoutGreeting(RequestGate.stripPreamble(text))
+        if reportsInstruction(spoken) { return true }
+        // "I can show you how to …" is an offer to someone else,
+        // even if the speaker names a search or an app later on.
+        if LocalText.has(
+            #"^(?:(?:hey |hi )?[a-z]{2,24} )?(?:i|we) (?:can|could|will|ll|am going to|are going to) (?:show|teach|tell|explain to|help) (?:you|him|her|them)\b"#,
+            LocalText.folded(spoken)) { return true }
+        // A conditional aside can lose its vocative in speech recognition.
+        // Keep the entire hypothetical out of the request queue, including
+        // a trailing question which could otherwise read a different window.
+        if LocalText.has(
+            #"^(?:(?:and|so|then|well|now|okay|ok|hey|uh+|um+|[a-z]{2,24}) ){0,3}(?:if|when|once) (?:you|he|she|they|we|i) (?:go (?:back |over )?to|open|switch|visit|pull up|bring up|look at|search|click|select|scroll)\b"#,
+            LocalText.folded(spoken)) { return true }
+        if WindowRole.request(spoken) != nil || WindowQuestion.parse(spoken) != nil { return false }
+        if PersonalTextTask.readSelection(spoken) { return false }
+        if NaturalRequest.returnToApplication(spoken) != nil { return false }
+        if spoken.lowercased().hasPrefix("i need to see "), NaturalRequest.showApplication(spoken) != nil {
+            return false
+        }
         let raw = NaturalRequest.indirectRequest(spoken) ? NaturalRequest.normalize(spoken) : spoken
         let s = LocalText.folded(raw)
         guard !s.isEmpty else { return false }
+        // A question about someone else's conversation isn't a request
+        // to look up a field just because the same words occur on screen.
+        if LocalText.has(
+            #"^(?:so |and |wait )?(?:what|when|where|why|how) did you (?:say|think|hear) (?:that )?[a-z]{2,25} (?:told|asked|showed|sent|gave) (?:you|him|her|them)\b"#, s),
+            !LocalText.has(#"\b(?:our conversation|our chat|last session|we discussed)\b"#, s) {
+            return true
+        }
+        // Describing the use of a command is not an instruction to run
+        // it now. Do this before a question about the example can be
+        // mistaken for a request that extends the listening deadline.
+        if LocalText.has(
+            #"^(?:if|when|whenever) (?:i|you|we|he|she|they|someone) (?:say|says|said|ask|asks|asked|tell|tells|told|type|types|typed) (?:(?:you|skyfall|to|please|can|could|would|will) ){0,4}(?:open|launch|switch|go to|bring up|pull up|search|look up|click|press|scroll|close|send|delete|type|stop|cancel)\b"#, s)
+        {
+            return true
+        }
+        // Mentioning an instruction to a third person does not recall
+        // a request made to us. Keep explicit conversation recall intact.
+        if LocalText.has(#"^(?:do you remember |remember )?(?:when |how )?i (?:told|asked) (?:him|her|them) to\b"#, s),
+            !LocalText.has(#"\b(?:our conversation|earlier request|last session|you said|we discussed)\b"#, s) {
+            return true
+        }
+        // A trailing condition on the speaker's return is not a literal
+        // search term. Check before a query or an app is handed to Gemma.
+        if LocalText.has(#"\b(?:when|once|after|until) (?:i|we) (?:get (?:back|home)|return|come back|finish|am back|are back|ask again|tell you)\b"#, s),
+            LocalText.has(#"^(?:(?:(?:can|could|would|will) you|please|just|also|go ahead and) ){0,4}(?:search|look up|look for|find|open|launch|switch|bring up|go to|visit)\b"#, s),
+            !LocalText.has(#"\b(?:called|named|titled|for the words|for the phrase|type|write|dictate)\b"#, s) {
+            return true
+        }
+        // Sometimes the beginning sounds exactly like an instruction and
+        // only the *end* identifies it as reported speech or a future plan.
+        // Look at navigation clauses only, never at a query or dictation.
+        if LocalText.has(
+            #"^(?:(?:can|could|would|will) (?:you|we|i) |let s |please |just |also ){0,4}(?:open|launch|visit|activate|go (?:back )?to|switch (?:back )?to|pull up|bring up|show me|navigate to)\b"#, s),
+            !LocalText.has(#"\b(?:search|look up|write|type|called|named|titled|dictate|for the words)\b"#, s),
+            LocalText.has(
+                #"\b(?:(?:is|was|were) (?:what|the (?:phrase|words|command)) (?:i|he|she|we|they) (?:told|said|asked|meant)|if (?:we|i|you) ever|when (?:we|i|you) (?:get|come) (?:home|back)|later(?: today| tonight)?|tomorrow(?: morning| night| afternoon)?|next (?:time|week))\b"#, s) {
+            return true
+        }
+        // "Search is broken" describes a control. A query beginning
+        // "search for is ..." is still a request with a literal payload.
+        if LocalText.has(#"^(?:search|copy|paste|undo|redo|zoom|scroll|print|save|download|upload|play|pause|refresh|reload|send|delete|open|close) (?:is|was|isn t|wasn t|seems|looks|has been|doesn t|didn t|stopped working)\b"#, s) {
+            return true
+        }
         if Dialogue.isReplay(raw)
             || LocalText.has(
                 #"^(?:what (?:did you (?:say|tell me|find|show|calculate|open|answer)|were we (?:working|talking) on)|where did we leave off)\b"#,
@@ -93,11 +188,17 @@ enum OwnerRequest {
     }
 
     static func directed(_ text: String, inContext: Bool = false) -> Bool {
+        if WindowRole.request(text) != nil || NamedWindow.preview(text) != nil || WindowRole.sequence(text) != nil
+            || OpenDocumentTitle.display(text) != nil {
+            return !sayingToSomeoneElse(text) && !RequestGate.withdrawsAction(text)
+                && ConversationalSpeech.addressedPart(text) == text
+        }
+        let complete = TurnRefinement.complete(text)
         guard !RequestGate.isFiller(text), !RequestGate.isStop(text),
             !RequestGate.isAnswer(text), !RequestGate.isGoAhead(text),
-            !DialogueFollow.unfinished(text), !sayingToSomeoneElse(text)
+            !DialogueFollow.unfinished(complete), !sayingToSomeoneElse(text)
         else { return false }
-        let stripped = RequestGate.stripPreamble(text)
+        let stripped = RequestGate.stripPreamble(complete)
         let addressed = afterWakePhrase(stripped, nameAlone: true)
         let raw = LocalText.request(NaturalRequest.normalize(addressed ?? stripped))
         if case .open = WebsiteRequest.parse(raw) { return true }

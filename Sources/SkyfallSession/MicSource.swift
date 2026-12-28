@@ -4,10 +4,10 @@ import Foundation
 import SkyfallVoice
 
 // ---------------------------------------------------------------------------
-// MicSource — AVAudioEngine input tap, per-chunk RMS + 16 kHz resample
+// MicSource — AVAudioEngine input, per-chunk RMS + 16 kHz resample
 //
-// The tap runs on the audio thread; everything delivered through `onChunk`
-// (level for the waveform, samples for the VAD) is a plain copy.
+// The sink transfers the processed channel through a bounded queue to a
+// serial worker. A conventional tap remains available for other formats.
 //
 // The input can change while listening (headphones connect, another device is
 // chosen): the engine stops then, and is started again on the new one.
@@ -97,11 +97,16 @@ final class MicSource: @unchecked Sendable {
     private var engine = AVAudioEngine()
     /// 16 kHz mono float samples, plus the chunk's RMS level.
     var onChunk: (([Float], Double) -> Void)?
+    var onDiscontinuity: (() -> Void)?
+    private var sink: AVAudioSinkNode?
+    private var signal: DispatchSourceUserDataAdd?
+    private var tapInstalled = false
+    private var preferSink = true
     /// True when echo cancellation is wanted and does not work. Not while the
     /// microphone is silent, which says nothing about it.
     var onEchoCancellation: ((Bool) -> Void)?
     private var observer: NSObjectProtocol?
-    private let restarts = DispatchQueue(label: "skyfall.mic.restart")
+    private let restarts = DispatchQueue(label: "skyfall.mic.restart", qos: .userInitiated)
     private var stopped = false
     /// The UID of the chosen microphone; nil follows the system.
     private let deviceUID: String?
@@ -146,19 +151,22 @@ final class MicSource: @unchecked Sendable {
     func start() throws {
         addDeviceListener()
         try restarts.sync {
-            observeEngine()
             try listen()
         }
     }
 
-    private func observeEngine() {
+    private func observeEngine(start: Int) {
         if let observer { NotificationCenter.default.removeObserver(observer) }
         observer = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
         ) { [weak self] _ in
-            // Not on the notifying thread: the engine must not be touched there.
+            // A device handoff can queue several notices for one graph.
+            // Only that graph can be restarted by its observer.
             guard let self else { return }
-            restarts.async { self.restart(attemptsLeft: 5) }
+            restarts.async {
+                guard self.starts == start else { return }
+                self.restart(attemptsLeft: 5)
+            }
         }
     }
 
@@ -212,8 +220,7 @@ final class MicSource: @unchecked Sendable {
             // Listening without it is better than not at all.
             echoFailedOn = systemDefault ?? AudioDeviceID(kAudioObjectUnknown)
             echoWatch = nil
-            engine.inputNode.removeTap(onBus: 0)
-            engine.stop()
+            stopInput()
             renewEngine()
             do {
                 try listen(self.setup(systemDefault: systemDefault), systemDefault: systemDefault)
@@ -227,6 +234,9 @@ final class MicSource: @unchecked Sendable {
 
     private func listen(_ setup: Setup, systemDefault: AudioDeviceID?) throws {
         if engine.inputNode.isVoiceProcessingEnabled, !setup.cancelsEcho { renewEngine() }
+        starts += 1
+        let start = starts
+        observeEngine(start: start)
         if setup.cancelsEcho { try startEchoCancellation() }
         let input = engine.inputNode
         self.setup = setup
@@ -249,21 +259,118 @@ final class MicSource: @unchecked Sendable {
         } else {
             echoWatch?.restarted()
         }
-        starts += 1
-        let start = starts
         let undecided = echoWatch.map { !$0.decided } ?? false
-        input.installTap(onBus: 0, bufferSize: 2400, format: nil) { [weak self] buffer, _ in
+        let receive: (AVAudioPCMBuffer) -> Void = { [weak self] buffer in
             guard let (samples, rms) = resampler.convert(buffer) else { return }
             if let self, let verdict = echoWatch?.add(samples: samples.count, rms: rms) {
                 restarts.async { self.follow(verdict, start: start, device: systemDefault) }
             }
             self?.onChunk?(samples, rms)
         }
-        engine.prepare()
-        try engine.start()
+        // With voice processing the first channel alone is safe to use.
+        // Leave multichannel device selection to the existing tap/resampler.
+        if preferSink, Self.supportsSink(format, processed: input.isVoiceProcessingEnabled) {
+            installSink(input, format: format, start: start, resampler: resampler, receive: receive)
+        }
+        if sink == nil {
+            let frames = MicResampler.preferredFrames(rate: format.sampleRate)
+            input.installTap(onBus: 0, bufferSize: frames, format: nil) { buffer, _ in receive(buffer) }
+            tapInstalled = true
+        }
+        do {
+            engine.prepare()
+            try engine.start()
+        } catch {
+            guard sink != nil else { throw error }
+            // A graph rejected by a device must still get the conventional
+            // tap with the exact same echo cancellation and input settings.
+            preferSink = false
+            stopInput()
+            renewEngine()
+            try listen(setup, systemDefault: systemDefault)
+            return
+        }
         // Works here: a microphone it failed on before gets a new try.
         if setup.cancelsEcho { echoFailedOn = nil }
         onEchoCancellation?(cancelsEcho && !setup.cancelsEcho && !undecided)
+    }
+
+    static func supportsSink(_ format: AVAudioFormat, processed: Bool) -> Bool {
+        format.commonFormat == .pcmFormatFloat32 && !format.isInterleaved && format.channelCount > 0
+            && (processed || format.channelCount == 1) && (8000...192000).contains(format.sampleRate)
+    }
+
+    private func installSink(
+        _ input: AVAudioInputNode, format: AVAudioFormat, start: Int,
+        resampler: MicResampler, receive: @escaping (AVAudioPCMBuffer) -> Void
+    ) {
+        guard let mono = AVAudioFormat(standardFormatWithSampleRate: format.sampleRate, channels: 1),
+            let block = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: AVAudioFrameCount(MicPacketQueue.maximumFrames)),
+            let storage = block.floatChannelData?[0] else { return }
+        let packets = MicPacketQueue()
+        let signal = DispatchSource.makeUserDataAddSource(queue: restarts)
+        let node = AVAudioSinkNode { stamp, count, list in
+            // No conversion, allocation, waiting, or model work on the
+            // input thread. The buffers are valid only inside this call.
+            if count == 0 || packets.failed { return noErr }
+            let first = list.pointee.mBuffers
+            let valid = list.pointee.mNumberBuffers > 0 && first.mNumberChannels == 1
+                && Int(first.mDataByteSize) >= Int(count) * MemoryLayout<Float>.size
+            let time = stamp.pointee
+            packets.push(valid ? first.mData?.assumingMemoryBound(to: Float.self) : nil, count: Int(count),
+                sampleTime: time.mFlags.contains(.sampleTimeValid) ? time.mSampleTime : nil)
+            signal.add(data: 1)
+            return noErr
+        }
+        signal.setEventHandler { [weak self] in
+            guard let self, !self.stopped, self.starts == start, self.sink != nil else { return }
+            // Bound the work so stop and device-change events can run.
+            for _ in 0..<MicPacketQueue.capacity {
+                guard packets.pop(onGap: {
+                    resampler.reset()
+                    self.echoWatch?.restarted()
+                    self.onDiscontinuity?()
+                }, { packet in
+                    block.frameLength = AVAudioFrameCount(packet.count)
+                    if let base = packet.baseAddress { storage.update(from: base, count: packet.count) }
+                }) else { break }
+                receive(block)
+            }
+            if packets.failed { self.useTap(start) }
+        }
+        self.signal = signal
+        sink = node
+        signal.resume()
+        engine.attach(node)
+        engine.connect(input, to: node, format: format)
+        restarts.asyncAfter(deadline: .now() + 2) { [weak self, weak packets] in
+            guard let packets, !packets.hasReceivedAudio else { return }
+            self?.useTap(start)
+        }
+    }
+
+    private func useTap(_ start: Int) {
+        guard !stopped, start == starts, sink != nil else { return }
+        preferSink = false
+        restart(attemptsLeft: 5)
+    }
+
+    private func stopInput() {
+        starts += 1
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
+        signal?.cancel()
+        signal = nil
+        if tapInstalled {
+            engine.inputNode.removeTap(onBus: 0)
+            tapInstalled = false
+        }
+        engine.stop()
+        if let sink {
+            engine.disconnectNodeInput(sink)
+            engine.detach(sink)
+            self.sink = nil
+        }
     }
 
     private func follow(_ verdict: EchoWatch.Verdict, start: Int, device: AudioDeviceID?) {
@@ -271,8 +378,7 @@ final class MicSource: @unchecked Sendable {
         switch verdict {
         case .leaveOut:
             echoFailedOn = device ?? AudioDeviceID(kAudioObjectUnknown)
-            engine.inputNode.removeTap(onBus: 0)
-            engine.stop()
+            stopInput()
             echoWatch = echoWatch?.withoutCancellation()
             restart(attemptsLeft: 5)
         case .tryAgain:
@@ -287,7 +393,6 @@ final class MicSource: @unchecked Sendable {
     /// also after that is turned off.
     private func renewEngine() {
         engine = AVAudioEngine()
-        observeEngine()
     }
 
     private func startEchoCancellation() throws {
@@ -302,15 +407,18 @@ final class MicSource: @unchecked Sendable {
 
     private func restart(attemptsLeft: Int) {
         guard !stopped else { return }
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
+        stopInput()
+        onDiscontinuity?()
         do {
             try listen()
         } catch {
             // A device that is just connecting has no format yet.
             guard attemptsLeft > 0 else { return }
+            let failedStart = starts
             restarts.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-                self?.restart(attemptsLeft: attemptsLeft - 1)
+                // A configuration change may already have recovered input.
+                guard let self, self.starts == failedStart else { return }
+                self.restart(attemptsLeft: attemptsLeft - 1)
             }
         }
     }
@@ -319,20 +427,26 @@ final class MicSource: @unchecked Sendable {
         removeDeviceListener()
         restarts.sync {
             stopped = true
-            if let observer { NotificationCenter.default.removeObserver(observer) }
-            observer = nil
-            engine.inputNode.removeTap(onBus: 0)
-            engine.stop()
+            stopInput()
         }
     }
 }
 
-/// Turns the tap's buffers into 16 kHz mono. One owner: the tap's thread.
+/// Turns an ordered stream of input buffers into 16 kHz mono.
 ///
 /// The channel is chosen here, not by `AVAudioConverter`: its mixdown of three
 /// or more channels is silence, and of two it halves a microphone that is
 /// plugged into one of them.
 final class MicResampler {
+    /// Request half a 32 ms VAD window at the device's actual rate. A
+    /// fixed 2400 frames took 50 ms at 48 kHz and 150 ms at 16 kHz.
+    /// macOS may deliver larger buffers. Always consume frameLength and
+    /// keep a single converter across callbacks, whatever the actual size.
+    static func preferredFrames(rate: Double) -> AVAudioFrameCount {
+        guard rate.isFinite, (8000...384000).contains(rate) else { return 2400 }
+        return AVAudioFrameCount((rate * 0.016).rounded())
+    }
+
     private static let target = AVAudioFormat(
         commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false
     )!
@@ -342,6 +456,11 @@ final class MicResampler {
 
     init(firstChannelOnly: Bool = false) {
         self.firstChannelOnly = firstChannelOnly
+    }
+
+    func reset() {
+        converter = nil
+        channel = 0
     }
 
     func convert(_ buffer: AVAudioPCMBuffer) -> (samples: [Float], rms: Double)? {

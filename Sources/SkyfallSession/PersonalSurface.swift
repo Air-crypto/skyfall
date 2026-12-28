@@ -211,6 +211,7 @@ struct PersonalWork: @unchecked Sendable {
         case blank
         case literal(String)
         case found(String, Int)
+        case pdfSelection(VisiblePDFSelection)
         case folder(URL)
         case view(String)
         case workflow(WorkflowStep)
@@ -230,6 +231,8 @@ struct PersonalWork: @unchecked Sendable {
     var draft: LocalFileIdentity?
     var returningTo: LocalFileIdentity?
     var inlineSelection: DocumentNavigation.InlineSelection?
+    var windows: [WindowReference] = []
+    var pendingRead: PendingWindowRead?
     init(_ steps: [Step]) { self.queue = steps }
 }
 
@@ -287,9 +290,13 @@ enum PersonalIntent {
     static func names(_ app: AppRef, in text: String) -> Bool {
         let head = LocalNavigation.split(LocalText.request(text)).0
         guard let name = explicitLaunch(head) else { return false }
+        if AppIndex.isBrowserRole(name) { return AppIndex.shared.currentBrowser() == app }
         let exact = LocalText.folded(app.name)
         if !exact.isEmpty, name == exact { return true }
-        if exact == name + " browser", WebsiteRequest.browsers.contains(where: { $0.bundleId == app.bundleId }) { return true }
+        // Share the same spelling and browser aliases used for "in …".
+        // A fuzzy word prefix from AppIndex is not sufficient authorization.
+        if exact.replacingOccurrences(of: " ", with: "") == name.replacingOccurrences(of: " ", with: "") { return true }
+        if WebsiteRequest.browser(name, choices: WebsiteRequest.browsers)?.bundleId == app.bundleId { return true }
         let alias = [
             "com.apple.MobileSMS": ["messages", "imessage", "i message"], "com.google.Chrome": ["chrome", "google chrome"],
             "com.apple.mail": ["email", "e mail"], "com.apple.iCal": ["calendar", "ical"],
@@ -300,11 +307,35 @@ enum PersonalIntent {
         return alias[app.bundleId]?.contains(name) == true
     }
     static func app(_ text: String) -> AppRef? {
-        guard let name = explicitLaunch(text), case .found(let app) = AppIndex.shared.resolve(name),
-            !app.bundleId.isEmpty, names(app, in: text)
-        else { return nil }
-        return app
+        guard let name = explicitLaunch(text) else { return nil }
+        switch AppIndex.shared.resolve(name) {
+        case .found(let app):
+            return !app.bundleId.isEmpty && names(app, in: text) ? app : nil
+        case .ambiguous: return nil
+        case .none:
+            return WebsiteRequest.browser(name, choices: WebsiteRequest.browsers)
+        }
     }
+    /// A single, fully named application is independent of other controls
+    /// on the screen. Finder still needs the real tree to check file conflicts.
+    static func standaloneApp(_ text: String, front: String?, candidate: (String) -> AppRef? = PersonalIntent.app) -> AppRef? {
+        guard let front, !front.isEmpty, front != "com.apple.finder" else { return nil }
+        return independentApp(text, candidate: candidate)
+    }
+
+    /// Pure request resolution. Callers must separately verify the live
+    /// foreground and rule out Finder ambiguity before acting.
+    static func independentApp(_ text: String, candidate: (String) -> AppRef? = PersonalIntent.app) -> AppRef? {
+        guard text.utf8.count <= 260 else { return nil }
+        let words = LocalText.request(text)
+        guard LocalText.has(#"^(?:open|launch|activate|switch (?:back )?to|bring up|pull up|start|go to) "#, words),
+            !LocalText.has(#"[/:;|.]|\b(?:and|after|also|then|before|if|unless|instead|except|not|never|or|tab|link|website|folder|file|document|private|incognito)\b"#, words),
+            LocalNavigation.split(words).1 == nil, !LocalNavigation.explicitFile(words),
+            let target = candidate(text), !target.bundleId.isEmpty, target.bundleId != "com.apple.finder",
+            names(target, in: text) else { return nil }
+        return target
+    }
+
     static func confirmedLink(_ link: String, _ task: String) -> Bool {
         guard let u = URL(string: link), ["http", "https"].contains(u.scheme?.lowercased() ?? ""), u.user == nil,
             u.password == nil,

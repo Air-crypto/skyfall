@@ -1407,7 +1407,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var sessionButton: NSMenuItem?
     private var sessionDetail: NSMenuItem?
     private var queueDetail: NSMenuItem?
-    private var voiceDetail: NSMenuItem?
+    private var learnVoiceItem: NSMenuItem?
     private var showItem: NSMenuItem?
     private var voiceItem: NSMenuItem?
     private var clockTimer: Timer?
@@ -1913,9 +1913,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 voiceEngine: settings.voiceEngine
             )
             real.threshold = settings.threshold
-            // Decide while the user is still finishing the sentence.
+            // Pause-time speech preparation does no planning or execution.
+            // Keep enough silence for a mid-command correction or aside.
             real.speculativeDecide = false
-            real.vadSilenceMs = 380
+            real.vadSilenceMs = 316
             real.pointing = settings.pointing
             real.confirmAppLaunches = settings.confirmAppLaunches
             real.confirmRoutineActions = settings.confirmRoutineActions
@@ -2447,10 +2448,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.autoenablesItems = false
         menu.delegate = self
         @discardableResult
-        func add(_ title: String, _ action: Selector, key: String = "") -> NSMenuItem {
-            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
+        func add(_ title: String, _ action: Selector, key: String = "", in parent: NSMenu? = nil,
+            symbol: String? = nil) -> NSMenuItem {
+            let item = (parent ?? menu).addItem(withTitle: title, action: action, keyEquivalent: key)
             item.target = self
+            if let symbol { item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
             return item
+        }
+        func group(_ title: String, symbol: String) -> NSMenu {
+            let item = menu.addItem(withTitle: title, action: nil, keyEquivalent: "")
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            let children = NSMenu(title: title)
+            children.autoenablesItems = false
+            item.submenu = children
+            return children
         }
         if managed {
             sessionButton = add("Start Skyfall", #selector(sessionToggle))
@@ -2458,21 +2469,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             sessionDetail?.isEnabled = false
             queueDetail = menu.addItem(withTitle: "Up next", action: nil, keyEquivalent: "")
             queueDetail?.isHidden = true
-            voiceDetail = menu.addItem(withTitle: "", action: nil, keyEquivalent: "")
-            voiceDetail?.isEnabled = false
-            voiceDetail?.isHidden = true
-            menu.addItem(.separator())
         }
-        showItem = add("Show Skyfall", #selector(toggleBar))
-        voiceItem = add("Voice profile…", #selector(showOwnerVoice))
-        add("Voice commands…", #selector(showPersonalGuide))
-        add("Show Local Drafts", #selector(showPersonalDrafts))
-        let memory = add("Remember for Two Hours", #selector(toggleRecentMemory(_:)))
-        memory.state = RecentMemory.shared.enabled ? .on : .off
-        add("Clear Conversations", #selector(clearRecentMemory))
-        resetMenuItem = add(l10n.string("menu.reset", table: .app), #selector(resetHUDPosition))
-        muteMenuItem = add(l10n.string("mute", table: .common), #selector(toggleMuteFromMenu))
+        stopMenuItem = add("Cancel Current Request", #selector(menuStop), symbol: "xmark.circle")
+        // Keep session controls together. In the paused state these are
+        // hidden, so the only way to start listening stays explicit.
+        typeMenuItem = add(l10n.string("typeRequest", table: .common), #selector(openRequestField), symbol: "keyboard")
+        muteMenuItem = add(l10n.string("mute", table: .common), #selector(toggleMuteFromMenu), symbol: "mic.slash")
+        learnVoiceItem = add("That was me…", #selector(reviewMiss(_:)), symbol: "waveform.badge.plus")
+        learnVoiceItem?.isHidden = true
+        voiceItem = add("Voice profile…", #selector(showOwnerVoice), symbol: "person.wave.2")
         menu.addItem(.separator())
+        let history = group("History & drafts", symbol: "clock.arrow.circlepath")
+        add(l10n.string("menu.history", table: .app), #selector(showActionLog), in: history)
+        add("Show Local Drafts", #selector(showPersonalDrafts), in: history)
+        history.addItem(.separator())
+        let memory = add("Remember for Two Hours", #selector(toggleRecentMemory(_:)), in: history)
+        memory.state = RecentMemory.shared.enabled ? .on : .off
+        add("Clear Conversations", #selector(clearRecentMemory), in: history)
+        add(l10n.string("menu.settings", table: .app), #selector(openSettings), key: ",", symbol: "gearshape")
+        let more = group("More", symbol: "ellipsis.circle")
+        add("Voice commands…", #selector(showPersonalGuide), in: more)
+        showItem = add("Show Skyfall", #selector(toggleBar), in: more)
+        resetMenuItem = add(l10n.string("menu.reset", table: .app), #selector(resetHUDPosition), in: more)
         for policy in ActingPolicy.allCases {
             let choice = policyMenu.addItem(
                 withTitle: l10n.string("policy." + policy.rawValue, table: .app),
@@ -2481,18 +2499,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             choice.target = self
             choice.representedObject = policy.rawValue
         }
-        menu.addItem(withTitle: l10n.string("menu.policy", table: .app), action: nil, keyEquivalent: "")
+        more.addItem(withTitle: l10n.string("menu.policy", table: .app), action: nil, keyEquivalent: "")
             .submenu = policyMenu
-        stopMenuItem = add("Cancel Current Request", #selector(menuStop))
-        add(l10n.string("menu.history", table: .app), #selector(showActionLog))
-        menu.addItem(.separator())
-        // installTypeShortcut adds its shortcut.
-        typeMenuItem = add(l10n.string("typeRequest", table: .common), #selector(openRequestField))
-        menu.addItem(.separator())
-        add(l10n.string("menu.settings", table: .app), #selector(openSettings), key: ",")
         #if SKYFALL_RELEASE
             if managed && !inspecting {
-                let item = add("Check for Updates…", #selector(checkForUpdates))
+                more.addItem(.separator())
+                let item = add("Check for Updates…", #selector(checkForUpdates), in: more)
                 SoftwareUpdates.shared.start(item: item) { [weak self] in self?.readyToUpdate == true }
             }
         #endif
@@ -2513,6 +2525,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 if let title { agentsItem?.title = title }
             }
             .store(in: &subscriptions)
+        menu.addItem(.separator())
         menu.addItem(
             withTitle: l10n.string("menu.quit", table: .app),
             action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"
@@ -2537,6 +2550,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #endif
         guard managed else { return }
         checkExpiry()
+        // Bind the row to what was visible when the menu opened. A new
+        // utterance while tracking the menu must never replace that sample.
+        learnVoiceItem?.representedObject = OwnerVoice.shared.missedVoice?.id
         updateMenuState(snapshot: store.snapshot)
         clockTimer?.invalidate()
         guard enabled else { return }
@@ -2613,16 +2629,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !active || !snapshot.micEnabled { detail = nil }
         else if gate.mode == .testing { detail = "Testing voice · Commands paused" }
         else if gate.mode == .enrolling || gate.mode == .confirm { detail = "Enrollment · Commands paused" }
-        else if gate.mode == .locked { detail = "Voice locked · Open Voice profile…" }
-        else { detail = gate.lastCheck.map { "Last voice check · " + $0 } }
-        voiceDetail?.isHidden = detail == nil
-        if let detail {
-            voiceDetail?.title = detail
-            voiceDetail?.toolTip = gate.status
+        else if gate.ready && gate.mode == .locked { detail = "Voice locked · Open Voice profile…" }
+        else if gate.mode == .active && OwnerPanel.shared.justLearned(gate) { detail = "Voice saved · Repeat your request" }
+        else { detail = nil }
+        if let detail { sessionDetail?.title = detail }
+        let offer = gate.missedVoice
+        let canReview = active && snapshot.micEnabled && offer != nil
+            && offer?.id == (learnVoiceItem?.representedObject as? UUID)
+        learnVoiceItem?.isHidden = !canReview
+        if let offer, canReview {
+            learnVoiceItem?.title = "That was me · " + OwnerPanel.timestamp(offer) + "…"
+            learnVoiceItem?.toolTip = "Learn from this voice check after Mac authentication. No command will run."
         }
+        voiceItem?.toolTip = gate.status
         muteMenuItem?.isHidden = !active
         showItem?.isHidden = !active
         resetMenuItem?.isHidden = !active || !panels.hasCustomHUDPosition
+        voiceItem?.isHidden = !active
+        typeMenuItem?.isHidden = !active
         voiceItem?.isEnabled = active
         typeMenuItem?.isEnabled = active
         stopMenuItem?.isHidden = !enabled || snapshot.request == nil || snapshot.responseDoneAt != nil
@@ -2631,7 +2655,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func updateMenuState(snapshot: SessionSnapshot) {
         updatePowerMenu()
         muteMenuItem?.title = l10n.string(snapshot.micEnabled ? "mute" : "unmute", table: .common)
-        muteMenuItem?.state = snapshot.micEnabled ? .off : .on
+        let micSymbol = snapshot.micEnabled ? "mic.slash" : "mic"
+        if muteMenuItem?.representedObject as? String != micSymbol {
+            muteMenuItem?.image = NSImage(systemSymbolName: micSymbol, accessibilityDescription: nil)
+            muteMenuItem?.representedObject = micSymbol
+        }
         for choice in policyMenu.items {
             choice.state = choice.representedObject as? String == snapshot.policy.rawValue ? .on : .off
         }
@@ -2688,6 +2716,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard enabled, finishingID == nil else { return }
         if !settings.micEnabled { setMicEnabled(true) }
         OwnerPanel.shared.show()
+    }
+    @objc private func reviewMiss(_ sender: NSMenuItem) {
+        guard enabled, finishingID == nil, store.snapshot.micEnabled,
+            let id = sender.representedObject as? UUID, let miss = OwnerVoice.shared.missedVoice,
+            miss.id == id else { return }
+        OwnerPanel.shared.confirm(.learn(miss))
     }
     @objc private func toggleMuteFromMenu() {
         setMicEnabled(!store.snapshot.micEnabled, fromBar: false)

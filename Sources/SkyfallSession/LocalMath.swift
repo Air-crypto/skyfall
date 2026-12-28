@@ -3,19 +3,34 @@ import Foundation
 /// Language analysis here consumes only user text. Nothing from an answer, a
 /// file or a model is interpreted as a keystroke, operator name or instruction.
 enum LocalText {
+    /// Repeated partial transcripts run the same grammar dozens of times.
+    /// Only literal patterns can enter this cache. Constructed expressions
+    /// (which may contain words from a document) never become cache keys.
+    private final class Grammar: @unchecked Sendable {
+        private let expressions = NSCache<NSString, NSRegularExpression>()
+        init() { expressions.countLimit = 512 }
+        func compile(_ literal: StaticString) -> NSRegularExpression? {
+            let key = literal.description as NSString
+            if let prior = expressions.object(forKey: key) { return prior }
+            guard let regex = try? NSRegularExpression(pattern: key as String, options: .caseInsensitive) else { return nil }
+            expressions.setObject(regex, forKey: key)
+            return regex
+        }
+    }
+    private static let grammar = Grammar()
+
     static func clean(_ s: String) -> String {
-        s.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+        let folded = s.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
             .replacingOccurrences(of: "’", with: "'")
             .replacingOccurrences(of: "\u{00a0}", with: " ")
-            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return replace(#"\s+"#, folded, " ").trimmingCharacters(in: .whitespacesAndNewlines)
     }
     static func tokens(_ text: String) -> [String] {
         clean(text).components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
     }
     static func folded(_ s: String) -> String { tokens(s).joined(separator: " ") }
-    static func groups(_ pattern: String, _ s: String, limit: Int = 1) -> [[String]] {
-        guard let re = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else { return [] }
+    private static func groups(_ regex: NSRegularExpression?, _ s: String, limit: Int) -> [[String]] {
+        guard let re = regex else { return [] }
         let source = s as NSString
         var list = [[String]]()
         re.enumerateMatches(in: s, range: NSRange(location: 0, length: source.length)) { match, _, stop in
@@ -29,9 +44,28 @@ enum LocalText {
         }
         return list
     }
-    static func match(_ p: String, _ t: String) -> [String]? { groups(p, t).first }
-    static func has(_ p: String, _ t: String) -> Bool { match(p, t) != nil }
-    static func replace(_ p: String, _ t: String, _ v: String = "") -> String {
+    static func groups(_ p: StaticString, _ t: String, limit: Int = 1) -> [[String]] {
+        groups(grammar.compile(p), t, limit: limit)
+    }
+    static func match(_ p: StaticString, _ t: String) -> [String]? { groups(p, t).first }
+    static func has(_ p: StaticString, _ t: String) -> Bool {
+        grammar.compile(p)?.firstMatch(in: t, range: NSRange(t.startIndex..., in: t)) != nil
+    }
+    static func replace(_ p: StaticString, _ t: String, _ v: String = "") -> String {
+        guard let re = grammar.compile(p) else { return t }
+        return re.stringByReplacingMatches(in: t, range: NSRange(t.startIndex..., in: t), withTemplate: v)
+    }
+    // Prefer StaticString for literals. The String overloads preserve the
+    // exact uncached behavior for runtime patterns, including interpolation.
+    @_disfavoredOverload static func groups(_ p: String, _ t: String, limit: Int = 1) -> [[String]] {
+        groups(try? NSRegularExpression(pattern: p, options: .caseInsensitive), t, limit: limit)
+    }
+    @_disfavoredOverload static func match(_ p: String, _ t: String) -> [String]? { groups(p, t).first }
+    @_disfavoredOverload static func has(_ p: String, _ t: String) -> Bool {
+        let re = try? NSRegularExpression(pattern: p, options: .caseInsensitive)
+        return re?.firstMatch(in: t, range: NSRange(t.startIndex..., in: t)) != nil
+    }
+    @_disfavoredOverload static func replace(_ p: String, _ t: String, _ v: String = "") -> String {
         guard let re = try? NSRegularExpression(pattern: p, options: .caseInsensitive) else { return t }
         return re.stringByReplacingMatches(in: t, range: NSRange(t.startIndex..., in: t), withTemplate: v)
     }
@@ -214,12 +248,27 @@ struct LocalCalculation: Sendable, Equatable {
     ) -> Parsed {
         let original = correction(text) ?? LocalText.request(text)
         guard original.count <= 500 else { return .notMath }
+        if let parts = LocalText.match(#"^(?:tell me )?what (.+?) is$"#, original),
+            !LocalText.has(#"\b(?:calculator|instead|then|after|before|if|is|what)\b"#, parts[1]),
+            case .plan(let plan) = parse("what is " + parts[1]),
+            !plan.usesPrevious && !plan.steps.isEmpty && plan.value != nil {
+            return .plan(plan)
+        }
+        // Speech recognition sometimes omits the final /s/ of "what's".
+        // Repair it only if the entire remainder is standalone arithmetic.
+        // Keep every other "what" question available to the normal planner.
+        if original.hasPrefix("what "), !original.hasPrefix("what is "),
+            !LocalText.has(#"\b(?:calculator|instead|then|after|before|if|please|for me)\b"#, original),
+            case .plan(let plan) = parse("what is " + original.dropFirst(5)),
+            !plan.usesPrevious && !plan.steps.isEmpty && plan.value != nil {
+            return .plan(plan)
+        }
         var s = LocalText.replace(
             #"^(?:open|launch|start|go to|switch to|bring up) (?:the )?calculator(?: app)?(?:,? (?:and(?: then)?|then)|,)? +"#,
             original)
         let opening = s != original
         s = LocalText.replace(
-            #"^(?:calculate|compute|evaluate|work out|what is|what's|whats|how much is|give me|tell me) +"#, s)
+            #"^(?:(?:calculate|compute|evaluate|work out|give me|tell me)(?:,? (?:what is|what's|whats|how much is))?|what is|what's|whats|how much is) +"#, s)
         s = LocalText.replace(#" +(?:please|for me|in (?:the )?calculator(?: app)?)$"#, s)
         s = LocalText.replace(#"(?<=[0-9]),(?=[0-9]{3}(?![0-9]))"#, s)
         s = LocalText.replace(#"(?<=[0-9])\s*[x×]\s*(?=[0-9])"#, s, " * ").replacingOccurrences(of: "÷", with: "/")
@@ -253,9 +302,15 @@ struct LocalCalculation: Sendable, Equatable {
         {
             return .refuse(invalid)
         }
+        // A speech recognizer can insert a full stop or drop punctuation
+        // before a dependent step. Split only at a new operation. Each
+        // operand still has to parse and every step must use the last value.
+        guard !s.contains("|") else { return .refuse(invalid) }
         s = LocalText.replace(
-            #"(?:,? +(?:and +)?then +|,? +and +(?=(?:add|multiply|subtract|divide|halve|double|triple|increase|decrease)\b)|[,;] +(?=(?:add|multiply|subtract|divide|halve|double|triple|increase|decrease)\b))"#,
+            #"(?:[.,;!?]? +(?:and +)?(?:then|now) +|[.,;!?]? +and +|[.,;!?] +)(?=(?:add|multiply|subtract|divide|halve|double|triple|increase|decrease|take away)\b)"#,
             s, "|")
+        // Retain the original "then plus ten" shorthand.
+        s = LocalText.replace(#",? +(?:and +)?then +"#, s, "|")
         let parts = s.components(separatedBy: "|")
         guard (1...6).contains(parts.count) else { return .refuse(invalid) }
         var plan = LocalCalculation(first: 0, steps: [], usesPrevious: false)
@@ -279,7 +334,8 @@ struct LocalCalculation: Sendable, Equatable {
                 percent = true
             } else if let m = LocalText.match(#"^(?:add|subtract|take away|multiply|divide) (.+)$"#, p) {
                 let head = p.split(separator: " ").first.map(String.init) ?? ""
-                let arg = m[1]
+                let arg = (head == "add" || head == "subtract")
+                    ? LocalText.replace(#"^another +"#, m[1]) : m[1]
                 let glue: String
                 if head == "add" {
                     glue = "and|to|plus"

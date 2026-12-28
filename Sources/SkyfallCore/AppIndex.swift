@@ -50,8 +50,32 @@ public struct AppIndex: Sendable {
         "messages": "messages",
         "my texts": "messages",
         "my text": "messages",
-        "browser": "safari",
     ]
+
+    public static func isBrowserRole(_ name: String) -> Bool {
+        switch name {
+        case "browser", "web browser", "default browser", "default web browser": return true
+        default: return false
+        }
+    }
+
+    /// Ask Launch Services for the current HTTPS handler without visiting
+    /// the URL. A stale index or a different copy of the app won't match.
+    public func currentBrowser() -> AppRef? {
+        guard let url = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.com/")!),
+            let id = Bundle(url: url)?.bundleIdentifier, !id.isEmpty else { return nil }
+        return Self.registeredHandler(in: apps, id: id, at: url)
+    }
+
+    static func registeredHandler(in choices: [AppRef], id: String, at url: URL) -> AppRef? {
+        guard url.isFileURL, !id.isEmpty else { return nil }
+        let path = url.resolvingSymlinksInPath().standardizedFileURL.path
+        let exact = choices.filter { item in
+            guard item.bundleId == id, let file = item.url, file.hasPrefix("/") else { return false }
+            return URL(fileURLWithPath: file).resolvingSymlinksInPath().standardizedFileURL.path == path
+        }
+        return exact.count == 1 ? exact[0] : nil
+    }
 
     /// Build the index. `scanDirs`/`running` exist for tests; `nil` uses the
     /// defaults (scan directories + NSWorkspace running applications).
@@ -188,7 +212,13 @@ public struct AppIndex: Sendable {
     /// window to open: "Trackpad (System Settings)", or the
     /// "ThemeWidgetControlViewService" of an app that is open.
     static func isHelper(_ bundleURL: URL?) -> Bool {
-        ["appex", "xpc"].contains(bundleURL?.pathExtension ?? "")
+        guard let bundleURL else { return false }
+        if ["appex", "xpc"].contains(bundleURL.pathExtension) { return true }
+        // Chromium and Electron spawn nested .app helpers. They share the
+        // product name, but aren't independent launch targets. Only exclude
+        // embedded processes, never an installed app just named "Helper".
+        let path = bundleURL.standardizedFileURL.path.lowercased()
+        return path.contains(".app/contents/frameworks/") || path.contains(".app/contents/helpers/")
     }
 
     private static func runningApplications() -> [AppRef] {
@@ -197,7 +227,7 @@ public struct AppIndex: Sendable {
         for application in NSWorkspace.shared.runningApplications {
             guard let bundleId = application.bundleIdentifier, !seen.contains(bundleId) else { continue }
             seen.insert(bundleId)
-            if isHelper(application.bundleURL) { continue }
+            if application.activationPolicy == .prohibited || isHelper(application.bundleURL) { continue }
             let name = application.localizedName ?? URL(fileURLWithPath: application.bundleURL?.path ?? "")
                 .deletingPathExtension().lastPathComponent
             result.append(AppRef(bundleId: bundleId, name: name, url: application.bundleURL?.path))
@@ -216,6 +246,10 @@ public struct AppIndex: Sendable {
         query = query.trimmingCharacters(in: .whitespaces)
         // "the" alone is no name, though it starts "The Unarchiver".
         guard !query.isEmpty, !["my", "the", "an", "a"].contains(query) else { return .none }
+        if Self.isBrowserRole(query) {
+            guard let app = currentBrowser() else { return .none }
+            return .found(app)
+        }
         let queryWords = AppIndex.spaced(query)
         if let alias = AppIndex.aliases[query], !alias.isEmpty, alias != query {
             // Aliases resolve through the normal exact-match path.
@@ -385,6 +419,7 @@ public struct AppIndex: Sendable {
     /// Unlike `resolve`, the start of a name is not enough.
     func named(_ raw: String) -> AppRef? {
         let query = raw.trimmingCharacters(in: .whitespaces).lowercased()
+        if Self.isBrowserRole(query) { return currentBrowser() }
         let key = AppIndex.joined(AppIndex.aliases[query] ?? query)
         // Two Korean syllables can be a name, two letters are not.
         guard key.count >= 3 || (key.count == 2 && !key.utf8.contains { $0 < 0x80 }) else { return nil }

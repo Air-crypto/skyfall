@@ -1,0 +1,100 @@
+app hey can we get back to Pages
+app um would you put the Photos app on screen for me
+app pull Visual Studio Code back up
+app let's get into GarageBand
+app I need my spreadsheets could you fire up Numbers
+app could we jump over to Signal for a second
+app go ahead and launch the Activity Monitor
+app could I have Firefox in front please
+app I wanna switch to the terminal app
+app take me into my reminders app real quick
+app right let's bring up Zoom
+app get that Safari window back on top
+app could you start up Blender
+app go over to my settings app
+app switch back to the email application
+site a new tab with reddit please
+site hop on Vimeo real quick
+site give me the weather.gov homepage
+site load the official Rust website in Firefox
+site can we pull up Stack Exchange on the web
+site head over to the New York Times website
+site put duckduckgo.com in a fresh tab
+site can you visit Etsy in Chrome for me
+site show me the homepage for Wikipedia
+site let's get to the GitLab site
+site bring up the BBC online please
+site I'd like the web version of Discord in Safari
+site please open a browser tab for the NASA website
+site go to the Python docs website
+site open up the front page of Hacker News
+search hey look for inexpensive coffee grinders on eBay
+search now find me a recipe for lemon bars on that site
+search on GitLab search for motor control
+search can we run a web search for flight simulators
+search search this page's site for redwood
+search oh um look up dc motor drivers
+search find some jazz theory tutorials on Vimeo for me
+search in that tab search for trail maps instead
+search could you search for annual report 2025
+search I'd like to look up how to prune roses online
+search google the population of Tokyo
+search see what comes up for cedar on Etsy
+search check YouTube for soldering tips please
+search let's do a search on Reddit for portable monitors
+search would you look for flights to Lisbon on the web
+cancel actually don't do that
+cancel let's scrap that last request
+cancel cancel what I just asked
+cancel no sorry leave it
+cancel call that off please
+cancel stop that action
+cancel can you forget my last instruction
+cancel wait nevermind
+cancel could you drop the previous task
+cancel no hold off on that for now
+cancel that's enough stop
+cancel skip what I just said
+cancel hang on don't do it
+cancel please disregard my last request
+cancel I changed my mind cancel it
+none Jamie can you bring up the browser on your laptop
+none I'm gonna open Numbers after lunch
+none I thought you said launch Zoom
+none Did you switch to Firefox yet
+none It would be annoying if Photos opened again
+none don't switch to Pages
+none my roommate likes the Weather app
+none no need to go to Reddit
+none what does that site say about delivery
+none am I looking at GitLab or GitHub
+none go to the website and then sign me in
+none can you quit that application
+none don't look up my name online
+none I was just telling Max to search for jazz
+none search is broken in Safari again
+none if I say stop will you stop
+none can you cancel my train ticket
+none please type never mind into that field
+none could you check how much memory Blender uses
+none let's close that window
+none read me the first two paragraphs
+none just letting you know that I found the app
+none Mark said never mind
+none email Pat the link to the website
+none I usually search Vimeo before I open the editor
+none I'm trying to decide whether to use Opera
+none show me how to install Signal
+none don't cancel anything yet
+none is the settings window still open
+none what did we search for yesterday
+none hey Jess please open the spreadsheet on your side
+none would the terminal open if I clicked that
+none I'm not asking you to go to eBay
+none add the first result to a playlist
+none go to page three of this PDF
+none do you know how to use GarageBand
+none I forgot the name of that website
+none just copy the words launch Numbers
+none I don't need to open Maps anymore
+none take a screenshot of the browser

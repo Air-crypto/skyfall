@@ -1,0 +1,168 @@
+app open Brave
+site search YouTube
+app open Brave Browser
+app Please pull up the Clock app
+site could you bring up Wikipedia in Brave
+app Open Calculator
+site can you also open a new YouTube tab in my Brave browser real quick
+cancel never mind
+none hey Alex open Calendar
+none I said I would open Brave later
+app can you switch over to Dictionary for a moment
+search search YouTube for electric motors
+app Can we flip over to Brave for a sec?
+site get me to youtube please
+app could you put the time app up
+app Can we get the calculator out?
+none I was in the Calculator app
+app Can we get a dictionary up here?
+none that was so brave of him
+app could you open the calendar for me
+site I'd love to browse YouTube in my Brave browser.
+site would you mind pulling up Wikipedia in Brave?
+none Don't open Calculator.
+none Hey Pat, go to YouTube.
+app bring Notes to the front
+site can I get GitHub up in Safari
+none is Firefox installed
+none later I might open Photos
+search can you look up voltage regulators on Wikipedia
+cancel scratch that
+none he told me to launch the browser
+search now search for ceramics
+app let's move back over to Mail
+none Avery, would you pull up your notes for me?
+none show the search results and then open Music
+none can you type open Safari
+none are we still in Calculator
+site please visit Stack Overflow
+search search GitHub for audio filters
+cancel actually never mind
+none Don't search Wikipedia
+none I was just saying open Maps to my brother
+site open wikipedia
+app can you get me back into Keynote
+none please send a message in Slack
+none where did my browser go
+none I plan to open Xcode later
+none tell me how to launch Maps
+app Open the calendar application
+app would you take me to Outlook
+app navigate over to my file manager please
+app I need the browser up
+app could you get the code editor out
+app put my calculator in the foreground
+app go back to my chat client
+app pull up Spotify for me
+app bring back the Slack window
+app can we hop over to Acrobat
+app take me to the camera app
+app let's use Illustrator
+app get me to the notes app
+app switch back to Steam
+app I would love to see the timer app
+app launch the calculator real quick
+app put Dreamweaver in front
+app I need my phone mirroring app open
+app hey show me my email app
+app mind starting the browser
+site can you take me to the university website
+site go to the weather site
+site open Amazon in the browser
+site start a new tab for the Verge
+site can you pull up the home page of the forum
+site go to a new Google tab
+site let's visit Spotify in a browser
+site could we get maps.google.com loaded
+site switch to the Apple website
+site I want my browser on DuckDuckGo
+site go to LinkedIn
+site bring up the news site in Edge
+site can I have a new tab with Twitch
+site open the ebay website
+site visit Hulu
+site I'd like to check out the Costco homepage
+site put imdb.com in another tab
+site search Bing
+site put the national parks website up
+site take me to the web version of the calendar
+search find me cute kittens on Bing
+search could you look up what is a qubit
+search do a search for the words open sesame
+search can you look for a quiet keyboard on Amazon
+search search that website for turtles
+search type in marine biology and search for it
+search do a web search on emerging tech
+search google who invented the diode
+search find open source compilers online
+search put in a search for desktop computers
+search look up that movie's release date online
+search do a quick search for the latest release
+search search for Apple on that page
+search browse the web for a good mattress
+search please look up the game in the store
+search in this site please search for electric bikes
+search try searching for trail running shoes
+search can we search Disney Plus for nature documentaries
+search check the internet for the game scores
+search I'd like to run a search for French food
+cancel forget that
+cancel ignore that last one
+cancel go ahead and stop that
+cancel wait cancel
+cancel abort the last step
+cancel can you stop what you're doing
+cancel on second thought don't do that
+cancel nope stop now
+cancel actually just skip it
+cancel scratch my last request
+cancel please cancel that
+cancel you can stop now
+cancel oh never mind that
+cancel cancel that action
+cancel don't bother with that
+cancel undo what I just asked
+none could you delete my photos
+none move that to the other screen
+none can you tell me how to open the browser
+none can you make this bigger
+none I didn't ask you to launch Music
+none I was going to look up some stuff
+none where is my current tab
+none would you copy the URL
+none sign me in
+none it says go to example.com
+none scroll to the bottom of that
+none I am always opening this app by accident
+none later we will use Photoshop
+none I'll just open Outlook myself
+none will the browser work offline
+none exit the browser
+none I told them to start a new tab
+none Don't go to the store
+none Hey Leo launch the video call
+none Dana could you show me the weather on your phone
+none how do I set up the spreadsheet app
+none Could you read the website
+none I'm searching for my keys
+none no need to stop
+none don't open another tab
+none remind me to search for a hotel
+none I asked you not to open it
+none tell everyone to open Outlook
+none should I go to the website
+none can you see the calculator
+none open the editor and insert a comment
+none open the website then click about
+none please buy that book
+none I may visit the bookstore website
+none is there a Mail app
+none I just closed the calendar
+none play something using my browser
+none do not run a search
+none what does the word cancel mean
+none I'll be right back
+none I was in the middle of talking to someone
+none the app won't open
+none type the word stop
+none read my last email

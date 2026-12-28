@@ -30,10 +30,30 @@ enum LocalInterpretation {
     static func candidate(_ words: String) -> Bool {
         guard (3...400).contains(words.utf8.count), !words.contains(where: \.isNewline),
             !OwnerRequest.sayingToSomeoneElse(words),
-            !LocalText.has(#"[|;"/@\\“”=\[\]<>:]|\b(?:if|unless|instead|except|not|no|never|don['’]t|do not|without|or|then|and|stop|cancel|wait|later|maybe|said|told|pretend|ignore|incognito|private|password|passcode|login|type|paste|click|press|send|buy|pay|delete|remove|close|quit|search|download|save|install|file|folder|terminal|shell)\b"#, words)
+            !LocalText.has(#"[|;"/@\\“”=\[\]<>:]|\b(?:if|unless|instead|except|not|no|never|don['’]t|do not|without|or|then|and|stop|cancel|wait|later|maybe|said|told|pretend|ignore|incognito|private|password|passcode|login|type|paste|click|press|send|buy|pay|delete|remove|close|quit|search|download|save|install|file|folder|terminal|shell)\b"#,
+                NaturalRequest.withoutFavor(GroundedLaunch.withoutCourtesy(words)))
         else { return false }
         return OwnerRequest.directed(words) || LocalText.has(
             #"^(?:(?:can|would|will|could) you|please|mind|do me a favou?r|i (?:would|could|need|want)|i['’]d|it(?:['’]d| would) be)\b"#, words)
+            || GroundedLaunch.extract(words) != nil
+    }
+
+    /// One cached-prefix score can avoid decoding a whole structured reply
+    /// when exactly one destination was already named. A score never supplies
+    /// text, overrides an ambiguous target or authorizes a system action.
+    static func interpret(_ words: String, model: any Model, allowScore: Bool, prepared: SpokenIntent? = nil,
+        cancelled: () -> Bool) -> LocalInterpretation? {
+        guard !cancelled(), candidate(words) else { return nil }
+        let target = GroundedLaunch.extract(words)
+        let bound = target.flatMap { $0.resolve($0.kind, words: words) }
+        if allowScore, let target, let bound,
+            let label = prepared ?? (try? SpokenIntent.classify(words, model: model)), label == target.kind {
+            return cancelled() ? nil : bound
+        }
+        guard !cancelled(), let reply = try? model.generate(prompt(words), maxTokens: 50),
+            !cancelled(), let answer = resolve(reply, for: words),
+            GroundedLaunch.agrees(answer, with: bound, words: words) else { return nil }
+        return answer
     }
 
     static func resolve(_ output: String, for words: String) -> LocalInterpretation? {
@@ -56,7 +76,10 @@ enum LocalInterpretation {
         }
         let tokens = words.lowercased().split(whereSeparator: \.isWhitespace)
             .map { String($0).trimmingCharacters(in: .punctuationCharacters) }
-        let sites = Set(tokens.compactMap { WebsiteRequest.home($0) })
+        // A multi-word site can contain another service's name. Keep the
+        // whole named span together when looking for competing destinations.
+        let other = fields[0] == "WEB" ? source.replacingOccurrences(of: " " + LocalText.folded(proposed) + " ", with: " ") : source
+        let sites = Set(other.split(separator: " ").compactMap { WebsiteRequest.home(String($0)) })
         switch fields[0] {
         case "APP" where fields.count == 2:
             guard let app = PersonalIntent.app("open " + proposed),
@@ -71,7 +94,10 @@ enum LocalInterpretation {
                 !tokens.contains(where: { $0.contains(".") && $0 != proposed })
             else { return nil }
             if fields[2] == "DEFAULT" {
-                guard mentioned.isEmpty, !LocalText.has(#"\b(?:in|on|via|using|over in|with) (?:my |the )?(?!a |an |new |another |one |its |default |browser\b)\w+"#, words)
+                let rest = LocalText.replace(
+                    #"\b(?:in|on|via|using|with) (?:(?:my|the) )?(?:default )?browser\b|\b(?:in|on) (?:(?:a|another|the) )?(?:(?:fresh|new|separate) )?tab\b"#,
+                    words)
+                guard mentioned.isEmpty, !LocalText.has(#"\b(?:in|on|via|using|over in|with) \w+"#, rest)
                 else { return nil }
                 return .web(WebsiteRequest(url: url, browserID: nil))
             }

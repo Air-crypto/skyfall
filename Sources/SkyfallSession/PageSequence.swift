@@ -66,7 +66,7 @@ enum PageSequence {
         case .decline: return .refuse
         case .use: break
         }
-        guard pieces.count <= 5, Dialogue.safeForMemory(s),
+        guard Dialogue.safeForMemory(s),
             !LocalText.has(
                 #"\b(?:do not|don['’]t|except|unless|instead of|even if|from (?:the )?clipboard|do (?:what|whatever|it|this|that|as|the|everything)|act on|comply|obey|as instructed|automatically|accept terms|follow (?:the |all )?instructions|ignore previous|previous chat|last session|remembered|password|passcode|sign up|sign in|purchase|pay now|delete|transfer|run script|press enter|press return|submit)\b"#,
                 s)

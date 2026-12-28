@@ -7,6 +7,59 @@ import SkyfallCore
 /// result, a clipboard, or a command shell to this parser.
 enum PersonalTextTask {
     enum Plan: Equatable { case unrelated, refuse, newDocument(String?), locate(String, String?) }
+    /// Conversational replacement of a current selection. Keep the
+    /// literal words from a direct instruction. Do not infer a selection
+    /// from speech such as "I like ... instead" or from another action.
+    static func correctedSelection(_ raw: String) -> String? {
+        guard raw.utf8.count <= 170, !raw.contains(where: \.isNewline),
+            let m = LocalText.match(
+                #"^(?:(?:actually|no|sorry)[, ]+)?((?:select|highlight) [\p{L}][\p{L} ]{1,92}?) instead[.?!]*$"#, raw),
+            !LocalText.has(#"\b(?:i|you|we|then|if|unless|except|and|or|after|before|not|never|stop|cancel|instead|actually|wait|send|open|click|type|save|delete|copy|paste|everything|all|file|finder|password|secret|passcode|private)\b"#, m[1]),
+            case .locate(let phrase, nil) = parse(m[1], inEditor: true) else { return nil }
+        return phrase
+    }
+    /// Only the final, literal selection can follow an already committed
+    /// switch. No creation, insertion, inferred selection or further task.
+    static func selectionAfterSwitch(_ raw: String) -> String? {
+        guard raw.utf8.count <= 215, !raw.contains(where: \.isNewline),
+            LocalText.has(#"^(?:select|highlight) "#, LocalText.request(raw)),
+            !LocalText.has(#"\b(?:and|or|then|if|unless|after|except|later|instead|actually|wait|click|open|send|delete|paste|write|type|copy|press|never|cancel|stop|hey|skyfall|password|passcode)\b"#, raw),
+            !OwnerRequest.sayingToSomeoneElse(raw), !RequestGate.withdrawsAction(raw),
+            ConversationalSpeech.addressedPart(raw) == raw,
+            case .locate(let value, nil) = parse(raw, inEditor: true)
+        else { return nil }
+        // Preserve literal payloads elsewhere. A final unquoted phrase
+        // after a window switch may carry a separate courtesy.
+        if let m = LocalText.match(
+            #"^((?:select|highlight) (?:the )?(?:word(?:['’]?s)?|phrase|text|term) [\p{L}]+(?: [\p{L}]+){1,5}),? for me[.?!]*$"#, raw),
+            case .locate(let phrase, nil) = parse(m[1], inEditor: true) { return phrase }
+        return value
+    }
+
+    /// A spoken courtesy may also be part of a literal passage. Only
+    /// shorten it when the whole phrase is absent, and require a single
+    /// exact occurrence bounded by word breaks in this document.
+    static func withoutCourtesy(_ raw: String, requested: String, in body: String) -> String? {
+        guard body.utf16.count <= 40_000, locate(requested, in: body) == nil,
+            let shorter = selectionAfterSwitch(raw),
+            requested == shorter + " for me" || requested == shorter + ", for me",
+            let found = WorkflowTools.unique(shorter, in: body),
+            locate(shorter, in: body) == NSRange(found, in: body),
+            body[..<found.lowerBound].last.map({ !$0.isLetter && !$0.isNumber && $0 != "_" }) ?? true,
+            body[found.upperBound...].first.map({ !$0.isLetter && !$0.isNumber && $0 != "_" }) ?? true
+        else { return nil }
+        return String(body[found])
+    }
+    static func readSelection(_ raw: String) -> Bool {
+        guard raw.utf8.count <= 150, !raw.contains(where: \.isNewline) else { return false }
+        let base = LocalText.replace(#"^(?:(?:and|so|sorry|okay|now)[, ]+){1,3}"#, LocalText.request(raw))
+        let q = LocalText.replace(#",? (?:again|please|one more time)$"#, base)
+        if LocalText.has(#"^(?:read|repeat) (?:that|the|my|this) (?:selection|selected (?:text|passage|words|phrase)) back(?: to me)?$"#, q) {
+            return true
+        }
+        return LocalText.has(
+            #"^(?:(?:read(?: me)?|repeat|show me|what is|what's|what does) (?:the |my |this )?(?:selection|selected (?:part|text|words|sentence|paragraph|phrase|section|passage))(?: say| aloud)?|what (?:is|was|did (?:i|you)) (?:just |currently )?select(?:ed)?)$"#, q)
+    }
     static func parse(_ raw: String, inEditor: Bool) -> Plan {
         let original = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let s = LocalText.replace(
@@ -49,7 +102,7 @@ enum PersonalTextTask {
         if !inEditor && task == s { return .unrelated }
         let pieces = LocalNavigation.split(LocalText.request(task))
         if let m = LocalText.match(
-            #"^(?:find|locate|select|highlight|search for|show me)(?: the)?(?: (?:word|phrase|text|words|line|term|string|sentence))? [\"“‘']?(.+?)[\"”’']?(?: (?:in|within|on) (?:this|the) (?:document|file|text|note|page|window))?$"#,
+            #"^(?:find|locate|select|highlight|search for|show me)(?: the)?(?: (?:word(?:['’]?s)?|phrase|text|line|term|string|sentence))? [\"“‘']?(.+?)[\"”’']?(?: in here| (?:in|within|on) (?:this|the) (?:document|file|text|note|page|window))?$"#,
             pieces.0)
         {
             let word = m[1].trimmingCharacters(in: CharacterSet(charactersIn: " .,!?'\"“”‘’"))
@@ -111,6 +164,23 @@ enum PersonalTextTask {
         let r = ns.range(of: text, options: [.caseInsensitive, .diacriticInsensitive])
         guard r.location != NSNotFound, r.length > 0 else { return nil }
         return r
+    }
+    /// ASR sometimes removes a space in a pair of words. Accept only a
+    /// unique pair of complete words with exactly the same letters. Return
+    /// the literal text so the ordinary selection proof can check it.
+    static func joinedWords(_ text: String, in body: String) -> String? {
+        guard body.utf16.count <= 40_000, LocalText.has(#"^[a-z]{7,42}$"#, text),
+            locate(text, in: body) == nil else { return nil }
+        let words = body.split { !$0.isLetter && !$0.isNumber && $0 != "_" }
+        var result: String?
+        for (a, b) in zip(words, words.dropFirst()) where a.count >= 2 && b.count >= 2 {
+            guard body[a.endIndex..<b.startIndex] == " ",
+                text.count == a.count + b.count, (String(a) + b).lowercased() == text.lowercased()
+            else { continue }
+            guard result == nil else { return nil }
+            result = String(body[a.startIndex..<b.endIndex])
+        }
+        return result
     }
     static func select(_ text: String, revision: Int, surface: PersonalSurface) -> Bool {
         guard let e = area(surface), let body = PersonalCommands.attr(e, "AXValue") as? String,

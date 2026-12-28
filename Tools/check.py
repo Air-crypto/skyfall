@@ -40,6 +40,8 @@ OPTIONAL = [
     "WorkerCheck",
     "CheckProfile",
     "EnergyCheck",
+    "IntentScoringCheck",
+    "DirectIntentCheck",
     "PassageCheck",
     "VoiceWorkflowCheck",
     "AgingCheck",
@@ -66,7 +68,7 @@ def run(name, arguments):
     ):
         subprocess.run([*options, *files, *links, "-o", exe], check=True, timeout=360)
     env = {**os.environ, "SKYFALL_SHERPA_LIB": str(FRAMEWORKS / "libsherpa-onnx-c-api.dylib")}
-    if name == "EnergyCheck":
+    if name in ("EnergyCheck", "IntentScoringCheck", "DirectIntentCheck"):
         env.update(
             MallocSpaceEfficient="1",
             SKYFALL_LITERT_LIB=str(FRAMEWORKS / "liblitert-lm.dylib"),

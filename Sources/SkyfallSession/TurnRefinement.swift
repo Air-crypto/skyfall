@@ -4,6 +4,87 @@ import Foundation
 /// it from requests with a closed, referential object. Never rewrite a
 /// filename, quoted text, search term, typed value or free-form message.
 enum TurnRefinement {
+    /// A single correction between two fully named applications. Accept a
+    /// bare name only after "I meant". A cancellation needs both a fresh
+    /// launch verb and an explicit "instead" before it has a replacement.
+    /// Only a final turn can submit the result. An interim match can
+    /// identify a reversible correction to the exact withdrawn app.
+    static func correctedApp(_ speech: String, replacing previousID: String? = nil) -> String? {
+        guard speech.utf8.count <= 340, !speech.contains(where: \.isNewline),
+            LocalText.has(#"\b(?:i meant|i mean|instead)\b"#, speech),
+            !LocalText.has(#"["“”‘;|<>\\:/@]|\b(?:unless|if|maybe|later|don['’]t|not|and|or|said|saying|named|called|type|send|write|click|paste|press|email|file|folder|private|incognito|password|download|buy|delete|install)\b"#, speech),
+            !OwnerRequest.sayingToSomeoneElse(speech), !RequestGate.withdrawsAction(speech)
+        else { return nil }
+        let old: String, destination: String, short: Bool
+        if let m = LocalText.match(
+            #"^(.{2,158}?)[,!.?]\s+(?:(?:uh+|um+|ah+|wait|sorry|no|actually)[,!. ]+){0,4}(?:i (?:mean|meant)|what i (?:mean is|meant was))[, ]+([a-z0-9 ]{2,92}?)(?: instead)?[.?!]*$"#,
+            speech) {
+            (old, destination, short) = (m[1], m[2], true)
+        } else if let m = LocalText.match(
+            #"^(.{2,158}?)[,!.?]\s+(?:(?:never ?mind|scratch that|no)[,!.]|(?:wait[,!. ]+)?actually,?)\s+([a-z0-9 ]{2,92}?) instead[.?!]*$"#,
+            speech) {
+            (old, destination, short) = (m[1], m[2], false)
+        } else { return nil }
+        guard let first = ReversibleFocus.candidate(old), previousID == nil || previousID == first.bundleId
+        else { return nil }
+        for words in short ? [destination, "Open " + destination] : [destination] {
+            if let second = ReversibleFocus.candidate(words), second.bundleId != first.bundleId {
+                return words
+            }
+        }
+        return nil
+    }
+
+    /// Resolve a single, explicit change of mind before splitting turns.
+    /// Bind the replacement to the same kind of action. Nothing in a prior
+    /// turn or on screen can supply a missing name or a search term.
+    static func replacement(_ speech: String) -> String? {
+        if let app = correctedApp(speech) { return app }
+        guard speech.utf8.count <= 420, speech.localizedCaseInsensitiveContains("instead"),
+            !speech.contains(where: \.isNewline),
+            !LocalText.has(#"["“”‘;|<>\\:/@]|\b(?:unless|if|maybe|later|never|don['’]t|not|and then|said|saying|named|called|type|send|write|click|paste|press|email|file|folder|private|incognito|password|download|buy|delete|install)\b"#, speech),
+            ConversationalSpeech.addressedPart(speech) == speech, !OwnerRequest.sayingToSomeoneElse(speech),
+            !RequestGate.withdrawsAction(speech),
+            let m = LocalText.match(
+                #"^(.{2,170}?)[,!.?]\s+((?:no[, ]+)?(?:i meant|i mean|actually|actual|sorry|wait))[, ]+(.{1,140}?)\s+instead[.?!]*$"#,
+                speech)
+        else { return nil }
+        let before = m[1], new = m[3]
+        guard !LocalText.has(#"[,!?.]|\b(?:cancel|stop|no|scratch|wait|instead|actually|sorry|and|or|then|after|before|also)\b"#, new)
+        else { return nil }
+        if case .search(let old) = SiteSearch.parse(before),
+            !LocalText.has(#"\b(?:hey|hi|open|launch|search|use|visit|switch|go to|run|close|show|look up)\b"#, new) {
+            // Edit the exact words of the original query in place. Rebuilding
+            // it as a plain search would lose a named provider, browser, or
+            // the requirement for a recent matching handoff. Fail closed
+            // if those constraints don't survive the second parse.
+            guard let range = before.range(of: old.query, options: .caseInsensitive),
+                before.range(of: old.query, options: [.backwards, .caseInsensitive]) == range
+            else { return nil }
+            let result = before.replacingCharacters(in: range, with: new)
+            guard case .search(let checked) = SiteSearch.parse(result),
+                checked.provider == old.provider, checked.browserID == old.browserID,
+                checked.requiresHandoff == old.requiresHandoff,
+                LocalText.clean(checked.query) == LocalText.clean(new)
+            else { return nil }
+            return result
+        }
+        if PersonalIntent.independentApp(NaturalRequest.normalize(before)) != nil {
+            for result in [new, "Open " + new] where PersonalIntent.independentApp(result) != nil { return result }
+        }
+        // Only change an explicit browser on an already named, verified
+        // website. The destination must resolve to the very same URL.
+        guard case .open(let site) = WebsiteRequest.parse(before), let previous = site.browserID,
+            let original = LocalText.match(#"^(.+?) (?:in|using|via|with) ([a-z0-9 ]+)$"#, before),
+            WebsiteRequest.browser(original[2], choices: WebsiteRequest.browsers)?.bundleId == previous,
+            let replacement = LocalText.match(#"^(?:use |in |using )([a-z0-9 ]+)$"#, new),
+            let browser = WebsiteRequest.browser(replacement[1], choices: WebsiteRequest.browsers) else { return nil }
+        let words = original[1] + " in " + replacement[1]
+        guard WebsiteRequest.parse(words) == .open(WebsiteRequest(url: site.url, browserID: browser.bundleId))
+        else { return nil }
+        return words
+    }
+
     static func complete(_ input: String) -> String {
         guard input.count <= 400,
             let m = LocalText.match(#"^(.+?)(?:,?\s+for me)(?:,?\s+please)?[.?!\s]*$"#, input)

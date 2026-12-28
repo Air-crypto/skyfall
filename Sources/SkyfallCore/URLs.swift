@@ -49,11 +49,56 @@ private let searchTemplates: [(names: [String], template: String)] = [
     (["github"], "https://github.com/search?q=%@"),
     (["youtube"], "https://www.youtube.com/results?search_query=%@"),
     (["google", "the web", "the internet", "online"], "https://www.google.com/search?q=%@"),
-    (["wikipedia"], "https://en.wikipedia.org/w/index.php?search=%@"),
+    // Request the result list. The default search can redirect directly
+    // to an article with a different title, losing the query to verify.
+    (["wikipedia"], "https://en.wikipedia.org/w/index.php?search=%@&fulltext=1"),
     (["arxiv"], "https://arxiv.org/search/?query=%@&searchtype=all"),
     (["stack overflow", "stackoverflow"], "https://stackoverflow.com/search?q=%@"),
     (["hacker news"], "https://hn.algolia.com/?q=%@"),
 ]
+
+// A query is one value, even when it contains "+", "&", "#" or "%".
+private func searchURL(template: String, query: String) -> String? {
+    let unreserved = CharacterSet(charactersIn:
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+    guard !query.isEmpty, query.utf8.count <= 1024,
+        !query.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
+        let value = query.addingPercentEncoding(withAllowedCharacters: unreserved)
+    else { return nil }
+    return validateHTTPURL(template.replacingOccurrences(of: "%@", with: value))
+}
+
+/// Resolve only the destination of an existing search provider. Page text
+/// and URL parameters cannot supply a template. Cross-site providers require
+/// an explicit name even if their home page is currently visible.
+public enum SearchProvider {
+    public static func named(_ words: String) -> String? {
+        let key = words.lowercased().trimmingCharacters(in: .whitespaces)
+        return searchTemplates.first { entry in
+            entry.names.contains { $0 == key || $0 == key.replacingOccurrences(of: " ", with: "") }
+        }?.names.first
+    }
+
+    public static func current(_ page: URL) -> String? {
+        guard page.scheme?.lowercased() == "https", page.user == nil, page.password == nil,
+            page.port == nil || page.port == 443, let host = page.host?.lowercased()
+        else { return nil }
+        for (names, template) in searchTemplates {
+            guard let destination = searchURL(template: template, query: "x"),
+                let known = URL(string: destination)?.host?.lowercased()
+            else { continue }
+            if host == known || (known.hasPrefix("www.") && host == String(known.dropFirst(4))) {
+                return names.first
+            }
+        }
+        return nil
+    }
+
+    public static func destination(_ provider: String, query: String) -> String? {
+        guard let entry = searchTemplates.first(where: { $0.names.first == provider }) else { return nil }
+        return searchURL(template: entry.template, query: query)
+    }
+}
 
 /// Accept only http(s) URLs with a real host. Everything else is refused.
 public func validateHTTPURL(_ raw: String) -> String? {
@@ -195,15 +240,13 @@ private func parseSearch(_ lowered: String) -> String? {
                     }
                     if query.hasPrefix("for ") { query = String(query.dropFirst(4)) }
                     guard !query.isEmpty else { return nil }
-                    let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? query
-                    return String(format: template, encoded)
+                    return searchURL(template: template, query: query)
                 }
             }
             if rest.hasPrefix("\(name) for ") {
                 let query = String(rest.dropFirst("\(name) for ".count)).trimmingCharacters(in: .whitespaces)
                 guard !query.isEmpty else { return nil }
-                let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? query
-                return String(format: template, encoded)
+                return searchURL(template: template, query: query)
             }
         }
     }

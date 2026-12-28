@@ -39,12 +39,134 @@ enum NaturalRequest {
         LocalText.has("^(?:" + indirect + ") ", raw)
     }
 
+    /// A courtesy followed by the actual request, not two steps. Only
+    /// consider it at the very start, never inside someone's payload.
+    static func withoutFavor(_ raw: String) -> String {
+        LocalText.replace(#"^(?:please )?do me a favou?r(?:,? and |[,!] )"#, raw)
+    }
+
+    /// Distinguish "I need to see the [name] app" from talking about an
+    /// errand. Require a complete app name, the app noun and no other task.
+    static func showApplication(_ raw: String) -> String? {
+        guard raw.utf8.count <= 220,
+            let m = LocalText.match(
+                #"^(?:show (?:me )?|i (?:want|need) to see )((?:(?:my|the) )?[a-z0-9 ]{1,80} (?:app|application))(?: again)?(?: for (?:a|one) (?:sec|second|moment))?(?:,? please)?[.!?]*$"#, raw)
+        else { return nil }
+        let words = "open " + m[1]
+        guard PersonalIntent.independentApp(words) != nil else { return nil }
+        return words
+    }
+
+    /// A collaborative request to navigate to an explicitly named app. A
+    /// social plan ("can we go back to lunch") must not become a launch.
+    static func returnToApplication(_ raw: String) -> String? {
+        guard raw.utf8.count <= 180, !raw.contains(where: \.isNewline) else { return nil }
+        let request: String
+        if let m = LocalText.match(
+            #"^(?:(?:can|could) (?:we|i) (?:please )?(?:(?:go|get(?: me)?) back|(?:switch|flip|jump|hop)(?: back| over)?)|(?:go|get|take me) back|(?:head|switch|flip|jump|hop) (?:back|over)|back(?= to .+,? please[?!.]*$)) to (.{1,95}?)(?:,? (?:please|for (?:a|one) (?:sec|second|moment)))?[?!.]*$"#, raw) {
+            request = "switch back to " + m[1]
+        } else if let m = LocalText.match(
+            #"^(?:can|could) we (?:please )?((?:open(?: up)?|launch|bring up|pull up|switch to) [a-z0-9 ]{1,90}?)(?:,? (?:please|real quick|for me|for (?:a|one) (?:sec|second|moment|bit))){0,2}[?!.]*$"#, raw) {
+            request = LocalText.replace(#"^open up "#, m[1], "open ")
+        } else { return nil }
+        guard let app = PersonalIntent.independentApp(request),
+            let spoken = PersonalIntent.explicitLaunch(request),
+            LocalText.folded(app.name) == spoken
+                || WebsiteRequest.browser(spoken, choices: WebsiteRequest.browsers)?.bundleId == app.bundleId
+        else { return nil }
+        return request
+    }
+
+    /// A polite frame may wrap both the verb and its object. Only
+    /// simplify it if the remaining words name one installed program.
+    /// Do not trim a query, an app's contents or an unknown target.
+    static func framedSwitch(_ raw: String) -> String? {
+        guard raw.utf8.count < 180, !raw.contains(where: \.isNewline),
+            LocalText.has(#"\b(?:take me (?:back )?to|show me|start up|if you could|mind|bring back)\b"#, raw),
+            let m = LocalText.match(
+                #"^(?:(?:ok(?:ay)?|now|please|uh+|um+|ah+|hey)[, ]+){0,3}((?:(?:can|could|would|will) you (?:please )?(?:mind )?)?)([a-z]+(?: [a-z0-9]+){1,12}?)(?:,? (?:please|for me|if you could|if you can)){0,2}[.!?]*$"#, raw)
+        else { return nil }
+        let body = m[1].lowercased().contains("mind") ? imperative(m[2]) : m[2]
+        guard let verb = LocalText.match(
+            #"^(take me (?:back )?to|show me|start up|bring (?:up|back)|pull up|open(?: up)?|start|switch (?:back )?to|launch|go to) ([a-z0-9 ]{2,68}?)$"#, body),
+            !LocalText.has(#"\b(?:if|and|or|then|not|never|instead|actually|when|after|before|later|my|your|his|her|their|called|named|file|folder|website|tab|private)\b"#, verb[2]),
+            let app = PersonalIntent.independentApp("open " + verb[2]),
+            LocalText.folded(app.name) == LocalText.folded(verb[2])
+        else { return nil }
+        // A bare "show me" may refer to a control. Require the full
+        // question here. "Show me the ... app" is handled separately.
+        if verb[1].lowercased() == "show me", m[1].isEmpty { return nil }
+        return "open " + verb[2]
+    }
+
     static func normalize(_ raw: String) -> String {
         guard raw.utf8.count <= 1600, !raw.contains(where: \.isNewline) else { return raw }
-        var body = LocalText.replace(preamble, raw)
+        if let role = WindowRole.request(raw) { return role.command }
+        // Preserve the same qualified target from live recognition through
+        // final dispatch. Removing the frame from a display request can
+        // make a valid document switch resemble an unrelated UI command.
+        if NamedWindow.preview(raw) != nil { return raw }
+        if let request = framedSwitch(raw) { return request }
+        if let name = SpokenApplication.namedSwitch(raw) { return name }
+        if let request = returnToApplication(raw) { return request }
+        var body = withoutFavor(LocalText.replace(preamble, raw))
         let frame = String(raw.dropLast(body.count))
         let addressed = LocalText.has("(?:" + [direct, indirect, request].joined(separator: "|") + ")", frame)
-        if addressed && LocalText.has(#"\b(?:mind|help me)\b"#, frame) { body = imperative(body) }
+        if addressed && LocalText.has(#"\b(?:mind|help me)\b"#, frame) {
+            let action = imperative(LocalText.replace(#"^(?:(?:um+|uh+|ah+|erm+)[,. ]+){1,3}"#, body))
+            if let role = WindowRole.request(action) { return role.command }
+            if PersonalIntent.independentApp(action) != nil { return action }
+            body = imperative(body)
+        }
+        // A hesitation can follow the question frame as well as precede
+        // it. Never trim arbitrary nouns, dictated text or a bare target.
+        if let m = LocalText.match(#"^(?:(?:um+|uh+|ah+|erm+)[,. ]+){1,3}(.{2,140})$"#, body),
+            PersonalIntent.independentApp(m[1]) != nil {
+            body = m[1]
+        }
+        if let m = LocalText.match(#"^bring (.{1,90}?) to (?:the )?front[.!?]*$"#, body),
+            let named = PersonalIntent.app(body),
+            PersonalIntent.independentApp("bring up " + m[1])?.bundleId == named.bundleId {
+            return "bring up " + m[1]
+        }
+        // Speakers often restart the article before a program name.
+        // Never normalize a filler inside a payload, filename or title.
+        if let m = LocalText.match(
+            #"^(open|launch|bring up|pull up|switch to|activate)[, ]+(?:(?:the|my)[, ]+)?(?:(?:uh+|um+|erm+)[, ]+){1,3}(?:(?:the|my) )?([a-z0-9 ]{2,60}?)(?: app)?[.!?]*$"#, body),
+            let app = PersonalIntent.independentApp(m[1] + " " + m[2]),
+            LocalText.folded(app.name) == LocalText.folded(m[2]) {
+            return m[1] + " " + m[2]
+        }
+        // Transcription can drop an unstressed "to". Accept the shorter
+        // form only for a complete, unambiguous application name.
+        if let part = LocalText.match(#"^switch (?!to |back |on |off |over )([a-z0-9 ]{2,64}?)[.?!]*$"#, body),
+            let app = PersonalIntent.independentApp("switch to " + part[1]),
+            LocalText.folded(part[1]) == LocalText.folded(app.name) {
+            return "switch to " + part[1]
+        }
+        // Remove a courtesy about duration only from a fully resolved
+        // program switch. Preserve query text, dictation and filenames.
+        if let app = LocalText.match(
+            #"^((?:bring up|pull up|switch (?:back )?to|open|launch|activate) .+?),? for (?:a|one) (?:sec|second|moment)[.!?]*$"#, body),
+            PersonalIntent.independentApp(app[1]) != nil {
+            body = app[1]
+        }
+
+        // "Show me the … app" identifies a program. Without that explicit
+        // noun the same request could refer to a file, content or a control.
+        if let named = showApplication(body) { return named }
+
+        // A phrasal verb can wrap the object ("pull the editor up").
+        // Move only the particle. A whole, literal name is required before
+        // passing the result through normal app, browser or Finder checks.
+        if let parts = LocalText.match(
+            #"^(bring|pull) ((?:(?:the|my) )?[a-z0-9 ]{2,68}?) (?:back )?up(?: for me)?(?:,? (?:please|real quick))?[.!?]*$"#, body),
+            !LocalText.has(#"\b(?:or|and|if|instead|then|after|before|never|not|named|called|folder|file|link|tab)\b"#, parts[2]) {
+            let command = parts[1] + " up " + parts[2]
+            if WebsiteRequest.home(parts[2].lowercased()) != nil || PersonalIntent.independentApp(command) != nil {
+                return command
+            }
+        }
 
         // A request can name the desired state instead of using an imperative.
         let wish = #"^(?:i(?:'d|’d| would) (?:like|love)|i (?:want|need)|(?:can|could) (?:i|we) (?:have|get)|(?:get|give) me) "#
@@ -63,6 +185,10 @@ enum NaturalRequest {
         if !LocalText.has(#"^(?:type|write|copy|put|draft|find|search|look up|click|press|select|highlight)\b|\b(?:type|paste|write|called|named|file|folder|search for|enter|saying)\b|["“”/]"#, body) {
             body = LocalText.replace(ending, body)
         }
+        // A request can wrap a switch in both a question and a courtesy.
+        // Resolve the verb after removing those, using the same exact-name
+        // check as a direct switch. An unresolved phrase stays intact.
+        if body != raw, let request = returnToApplication(body) { return request }
         guard addressed || LocalText.has(
             #"^(?:open|launch|start|switch|activate|visit|browse|navigate|go|pull|bring|take|show|find|locate|read|check|scroll|zoom|list|select|highlight|calculate|compute|compare|summari[sz]e|explain|tell|look|search|type|write|draft|copy|click|press|what|when|which|where|how|who|why|repeat|recap|add|subtract|multiply|divide|make|give|put|create|in|using)\b"#, body)
         else { return raw }
@@ -90,14 +216,34 @@ struct WebsiteRequest: Equatable {
     }()
 
     static func browser(_ words: String, choices: [AppRef]) -> AppRef? {
-        let key = LocalText.replace(#" browser$"#, words)
-        guard !key.isEmpty else { return nil }
+        let key = LocalText.replace(#" browser$"#, LocalText.folded(words))
+        guard !key.isEmpty, key != "browser" else { return nil }
         let matches = choices.filter { app in
             let name = LocalText.replace(#" browser$"#, LocalText.folded(app.name))
-            return key == name || (AppIndex.aliases[key] ?? "") == name
+            return key == name || key.replacingOccurrences(of: " ", with: "") == name.replacingOccurrences(of: " ", with: "")
+                || (AppIndex.aliases[key] ?? "") == name
                 || name == "microsoft " + key || name == "mozilla " + key
         }
         return matches.count == 1 ? matches[0] : nil
+    }
+
+    // Parakeet can render an unstressed "in" as "en" or "and". Only
+    // interpret this in a verified spoken navigation request with one
+    // known site and an unambiguous, installed browser. Leave typed words,
+    // quoted payloads, arbitrary domains and compound commands untouched.
+    static func spokenBrowser(_ raw: String, choices: @autoclosure () -> [AppRef] = browsers) -> String {
+        guard raw.utf8.count <= 300, !raw.contains(where: \.isNewline),
+            LocalText.has(#"\b(?:and|en)\b"#, raw),
+            let parts = LocalText.match(
+                #"^((?:go to|navigate to|open|visit|pull up|take me to|show me) ([a-z0-9]+(?: [a-z0-9]+){0,2})),? (?:and|en) ((?:(?:my|the) )?[a-z0-9 ]{1,44})$"#,
+                LocalText.request(NaturalRequest.normalize(raw))),
+            !LocalText.has(#"\b(?:and|or|en|then|also|not|instead|private|incognito)\b"#, parts[2]),
+            let site = home(parts[2]), let url = URL(string: site), SearchProvider.current(url) != nil
+        else { return raw }
+        let fixed = parts[1] + " in " + parts[3]
+        guard case .open(let launch) = parse(fixed, choices: choices()), launch.browserID != nil,
+            launch.url == site else { return raw }
+        return fixed
     }
 
     static func home(_ words: String) -> String? {
@@ -123,6 +269,13 @@ struct WebsiteRequest: Equatable {
             !text.contains(where: \.isNewline) else { return .unrelated }
         var s = LocalText.request(NaturalRequest.normalize(text))
         s = LocalText.replace(#",? for me$"#, s)
+        if let m = LocalText.match(
+            #"^(?:let['’]s |(?:could|can) we )?(?:check|(?:take a )?look at|(?:start|begin) with|see) ([a-z0-9 ]{2,44}?) (?:in|using) (?:my |the )?([a-z0-9 ]{2,40}?)(?: for a (?:sec|second|moment))?$"#, s),
+            let site = home(m[1]), let url = URL(string: site), SearchProvider.current(url) != nil {
+            guard let app = browser(m[2], choices: choices()) else { return .clarify }
+            return .open(WebsiteRequest(url: site, browserID: app.bundleId))
+        }
+        if let landing = SiteSearch.landing(s, choices: choices()) { return .open(landing) }
         var target: AppRef?
         var specified = false
         func bind(_ words: String) -> Bool {
@@ -146,11 +299,20 @@ struct WebsiteRequest: Equatable {
         if !hasTab && LocalText.has(#"^(?:start|create) "#, command[0]) { return .unrelated }
         let tab = #"(?:a |the |another )?(?:new |fresh |separate )?tab"#
         let tabSuffix = #" (?:in|on|as) "# + tab + #"$"#
-        let prep = #"(?:in|on|using|with|via)"#
-        let browserSuffix = " " + prep + #" (?:(?:my|the) )?([a-z0-9]+(?: (?!(?:in|on|using|with|via) )[a-z0-9]+){0,5})$"#
         var newTab = false
+        // A browser can qualify the tab itself. Require a resolvable
+        // browser and site before removing anything from the object.
+        if hasTab, let m = LocalText.match(
+            #"^(.+?)(?: for me)? (?:in|on|as) (?:a |the |another )?(?:new |fresh |separate )?([a-z0-9 ]{1,50}) tab$"#, s),
+            home(m[1]) != nil, browser(m[2], choices: choices()) != nil {
+            guard bind(m[2]) else { return .clarify }
+            s = m[1]
+            newTab = true
+        }
+        let prep = #"(?:in|on|using|with|via)"#
+        let browserSuffix = ",? " + prep + #" (?:(?:my|the) )?([a-z0-9]+(?: (?!(?:in|on|using|with|via) )[a-z0-9]+){0,5})$"#
         // "A new tab in my browser for example.org" places the browser first.
-        if let m = LocalText.match("^(" + tab + ") " + prep + #" (?:(?:my|the) )?([a-z0-9 ]{1,50}?) (?:for|to|and (?:go to|open|visit)) (.+)$"#, s) {
+        if let m = LocalText.match("^(" + tab + ") " + prep + #" (?:(?:my|the) )?([a-z0-9 ]{1,50}?) (?:for|to|with|and (?:go to|open|visit)) (.+)$"#, s) {
             guard bind(m[2]) else { return .clarify }
             s = m[3]
             newTab = true

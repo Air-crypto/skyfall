@@ -165,6 +165,94 @@ enum RequestGate {
             || zip(toks, toks.dropFirst()).contains { negativePairs.contains([$0, $1]) }
     }
 
+    /// The same short, explicit retraction interrupts a queue and retracts
+    /// a provisional focus receipt. A reference to a message, subscription,
+    /// named item, etc. is not a request to stop the assistant.
+    static func retractsRequest(_ words: String) -> Bool {
+        guard words.utf8.count <= 180, !words.contains(where: \.isNewline) else { return false }
+        let expanded = LocalText.replace(#"\bdon['’]t\b"#, words, "do not")
+        guard !LocalText.has(#"["“”‘’';:/|]"#, expanded) else { return false }
+        let command = LocalText.folded(OwnerRequest.withoutAddress(expanded))
+        return LocalText.has(
+            #"^(?:(?:oh|oops|wait|hold on|hang on|actually|no|please|sorry|um|uh|okay|ok|just|you know what) )*(?:never ?mind(?: that)?|(?:cancel|forget|scratch|stop|hold off on) (?:that|it|what i just asked(?: you to do)?|(?:my |the )?(?:last|previous) (?:request|command|step))|undo (?:my |the )?(?:last|previous) (?:request|command)|do not (?:do|go ahead with) (?:that|it)|i take (?:it|that) back)(?: for (?:me|now))?(?: please)?$"#,
+            command)
+    }
+
+    /// An explicit negative command with a named destination can mention
+    /// both the action and an eligible app. It is never a request to open
+    /// that app. Keep the check at the start of the utterance so a literal
+    /// query, caption or dictation containing the same words remains intact.
+    static func vetoesNavigation(_ words: String) -> Bool {
+        guard words.utf8.count <= 600, !words.contains(where: \.isNewline) else { return false }
+        let text = OwnerRequest.withoutAddress(stripPreamble(words))
+        return LocalText.has(
+            #"^(?:(?:um|uh|actually|no|wait|please|just|sorry)[ ,.!]+){0,5}(?:(?:can|could|would|will) you (?:please )?not|(?:please )?(?:don['’]?t|do not))(?: (?:ever|just|actually))? (?:open|reopen|launch|activate|visit|navigate to|switch (?:over |back )?to|go (?:back )?to|bring up|pull up|put .{1,75} (?:up|on (?:my |the )?screen)|bring .{1,75} (?:up|to the front))\b"#,
+            text)
+    }
+
+    /// An application launch requested for the future or on a condition
+    /// must not be planned as an immediate launch. Limit this to navigation.
+    /// A title, quoted payload, search, calculation or dictation can contain
+    /// the same words. Check before discarding any words at clause joins.
+    static func deferredNavigation(_ text: String) -> Bool {
+        guard text.utf8.count <= 1400,
+            LocalText.has(#"\b(?:only if|unless|seconds?|minutes?|hours?|days?)\b"#, text),
+            !LocalText.has(#"["“”|;]|\b(?:named|titled|called|search|look up|type|dictate|write|say|says|said|quote|read|play|find)\b"#, text)
+        else { return false }
+        let words = LocalText.folded(OwnerRequest.withoutAddress(stripPreamble(text)))
+        guard LocalText.has(#"^(?:(?:please|just|also|now|could you|can you|would you|will you) ){0,5}(?:open|reopen|launch|activate|go to|visit|navigate to|switch (?:back |over )?to|bring up|pull up)\b"#, words)
+        else { return false }
+        return LocalText.has(#"\b(?:only if|unless)\b"#, words)
+            || LocalText.has(#"\b(?:in|after) (?:[0-9]{1,4}|a|an|a few|a couple of|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|sixty) (?:seconds?|minutes?|hours?|days?)(?: from now)?(?: please)?$"#, words)
+    }
+
+    /// A negative instruction about the current step has priority over the
+    /// busy queue and confirmation handler. Never treat its tail as approval,
+    /// an undo command, or a fresh instruction.
+    static func withdrawsAction(_ words: String) -> Bool {
+        guard words.utf8.count <= 600, !words.contains(where: \.isNewline),
+            !LocalText.has(#"["“”]|\b(?:quoted?|dictate|type the words|you said|she said|they said)\b"#, words)
+        else { return false }
+        if retractsRequest(words) || vetoesNavigation(words) { return true }
+        let addressed = OwnerRequest.withoutAddress(words)
+        guard ConversationalSpeech.addressedPart(addressed) == addressed else { return false }
+        let q = LocalText.clean(words)
+        // “Stay on this …” withdraws a switch even if recognition cuts
+        // off the noun. Never give a planner the incomplete tail as a
+        // fresh action. Preserve dictated text, titles and literal queries.
+        if !LocalText.has(#"\b(?:search|look up|look for|type|write|dictate|called|named|said|saying|says|titled|play|song|album|quote)\b"#, q),
+            LocalText.has(
+                #"(?:^|[,.!?] +| +(?=(?:no|sorry|wait|actually|never ?mind|scratch that)\b))(?:(?:uh+|um+|ah+|oh|no|sorry|wait|actually|please|just|let['’]s|never ?mind|scratch that)[,.!? ]+){0,6}(?:stick with (?:this|that|the current|the) (?:one|tab|app|page|sheet|spreadsheet|pdf|document|file|presentation|slides|deck|window|screen)|stay (?:here|put|(?:right )?(?:on|in) (?:this|that|the current)(?: [a-z]+){0,3})|leave (?:it|this|that|the current one) (?:open|alone|as is|where it is)|keep (?:it|this|that|this one) open)[.?!]*$"#, q),
+            !LocalText.has(#"\b(?:and|then|instead|unless|afterwards) (?:open|close|show|bring|switch|activate|type|select)\b"#, q)
+        { return true }
+        // A false start followed by an explicit withdrawal can end in an
+        // explanation. Do not peel a new command off that explanation.
+        if !LocalText.has(#"\b(?:search|look up|type|write|dictate|called|named|said|saying|says|titled|play|song|album|quote)\b"#, q),
+            LocalText.has(
+                #"(?:^|[.!?,] +)(?:(?:uh|um|ah|oh|sorry|actually|no|wait|hold on)[,.! ]+){0,5}(?:never ?mind[,!. ]+(?:i(?:['’]ve| have)?(?: already)? (?:done|did|got|found|fixed) (?:it|that)(?: already)?|i don['’]?t need (?:it|that)(?: anymore| any more)?)|leave everything (?:as|where) it is)[.?!]*$"#, q)
+        { return true }
+        let lead = #"^(?:(?:hey sky ?fall|sky ?fall|um|uh|wait|hang on|hold on|actually|no|oh|please|okay|sorry)[,!. ]+){0,6}"#
+        if LocalText.has(lead + #"never ?mind[.!,? ]+(?:just )?leave (?:it|that)(?: alone| there| as is)?[.!?]*$"#, q) {
+            return true
+        }
+        if let m = LocalText.match(
+            #"^(.{2,175}?)[.!,? ]+(?:no[, ]+)?never ?mind[.!,? ]+(?:just )?(?:leave (?:it|that)(?: alone| there| as is)?|keep this one here)[.!?]*$"#, q),
+            ReversibleFocus.candidate(m[1]) != nil { return true }
+        // A walk-back can be the last clause of a single verified segment.
+        // Never reinterpret a quoted string, payload or search term as a veto.
+        if !LocalText.has(#"\b(?:search|look up|type|write|dictate|called|named|says|said|titled|play|song|album|quote)\b"#, q),
+            LocalText.has(#"(?:[.,!?]\s+(?:(?:wait|actually|no|oh)[, ]+){0,3}|\s+(?:actually|wait|oh wait)[, ]+(?:no[, ]+)?)(?:(?:never ?mind|cancel (?:it|that)|scratch that)(?:[,!. ]+(?:do not|don['’]?t) (?:open|do|send|submit) (?:it|that))?|(?:do not|don['’]?t) (?:open|do|send|submit) (?:it|that))[.!?]*$"#, q) {
+            return true
+        }
+        let object = #"(?:it|that|this|them|those|anything|(?:that|this|the) (?:one|file|draft|message|email|reply|post|order|form|page|tab|change|step))"#
+        let verb = #"(?:do|click|open|save|move|delete|close|run|send|submit|post|publish|share|order|buy|upload|apply|confirm|approve|continue|proceed)"#
+        let end = #"(?: (?:just yet|yet|now|right now|please|for now|anymore|after all))?(?:[.!?,]+(?:\s+.*)?|$)"#
+        if LocalText.has(lead + #"(?:don['’]?t|do not) "# + verb + "(?: " + object + ")?" + end, q) {
+            return true
+        }
+        return LocalText.has(lead + #"(?:hold off(?: on that)?|leave (?:this|that|it) as (?:a )?draft|keep (?:it|that|this) (?:as )?(?:a )?draft|stop (?:working on )?that(?: task| step)?|scratch that)"# + end, q)
+    }
+
     private static let stopPhrases = SkyfallVoice.STOP_WORDS.map { [$0] }
         + [["abort"], ["hold", "on"], ["never", "mind"], ["nevermind"], ["forget", "it"]]
     /// What may stand around them and change nothing: "No, stop it please."
@@ -176,7 +264,7 @@ enum RequestGate {
     /// so "stop the music" and "don't stop" are none. The recognizer writes
     /// "Stop.", so this must not compare the text itself.
     static func isStop(_ text: String) -> Bool {
-        if Language.isStop(text) { return true }
+        if Language.isStop(text) || retractsRequest(text) { return true }
         let toks = tokens(text)
         var index = 0
         var stops = false

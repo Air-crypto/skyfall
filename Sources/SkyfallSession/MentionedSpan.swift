@@ -51,6 +51,14 @@ enum MentionedSpan {
         guard app == "com.apple.TextEdit" else { return false }
         return shortSelection(input) != nil || role(input) != nil || DocumentNavigation.requestsHighlight(input)
     }
+    static func labelledSelection(_ raw: String, in body: String) -> String? {
+        guard shortSelection(raw) != nil,
+            let m = LocalText.match(#"^(?:select|highlight) (?:just |only )?the ([a-z ]{3,50})$"#, LocalText.request(raw)),
+            let answer = LabelAnswer.find("the " + m[1], in: body), WorkflowTools.validate(answer.text),
+            let range = WorkflowTools.unique(answer.text, in: body),
+            PersonalTextTask.locate(answer.text, in: body) == NSRange(range, in: body) else { return nil }
+        return String(body[range])
+    }
     static func find(_ role: Role, reply: Dialogue.Reply?, body: String) -> String? {
         guard let reply, !reply.text.isEmpty, !FollowupText.unresolved(reply.text),
             body.utf16.count <= 40_000, let doc = DocumentInput.plain(body, label: "Current document")

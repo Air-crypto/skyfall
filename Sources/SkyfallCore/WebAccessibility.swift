@@ -55,7 +55,7 @@ public final class WebAccessibility: @unchecked Sendable {
 
     /// Ask an app whose window shows no page for it. Returns until when
     /// (uptime ms) the page may still come; nil when there is none to wait for.
-    func wake(pid: pid_t) -> Double? {
+    public func wake(pid: pid_t) -> Double? {
         guard pid > 0, let app = NSRunningApplication(processIdentifier: pid) else { return nil }
         let launch = Launch(pid: pid, date: app.launchDate)
         lock.lock()

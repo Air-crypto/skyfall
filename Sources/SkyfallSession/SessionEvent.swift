@@ -274,6 +274,8 @@ public enum SessionEvent: Sendable {
     /// An answer being written: the whole text so far. The finished answer
     /// follows as `proposedAction`.
     case answerProgress(requestId: String, text: String)
+    /// Display only. Never associated with a request, history or an agent.
+    case readout(String?)
     case confirmRequest
     /// The pending confirmation resolved (accepted, canceled or timed out).
     case confirmResolved
