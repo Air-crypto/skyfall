@@ -78,6 +78,34 @@ import SkyfallVoice
         let quick = Array(full.prefix(34000))
         let guestEnd = Array(quick.dropLast(12800)) + Array(other.prefix(12800))
         let guestStart = Array(other.prefix(12800)) + Array(quick.dropFirst(12800))
+        do {
+            let short = [Float](repeating: 0, count: 7680)
+            check(enc.encode(short) == nil, "an interior veto can never enroll a short clip")
+            check(!enc.conflictsWithInterior(short, reference: vecs[0], flanks: [vecs[0], vecs[1]]),
+                "an interior pause is not a second voice")
+            check(enc.conflictsWithInterior(Array(short.dropLast()), reference: vecs[0], flanks: [vecs[1]]),
+                "reject a malformed interior comparison")
+            check(enc.conflictsWithInterior([.nan] + short.dropFirst(), reference: vecs[0], flanks: [vecs[1]]),
+                "reject nonfinite samples inside a voice comparison")
+            check(!enc.consistentSides((short + short)[...], reference: vecs[0])
+                && !enc.consistentSides(full.prefix(15359), reference: vecs[0])
+                && !enc.consistentSides((Array(full.prefix(7680)) + short)[...], reference: vecs[0]),
+                "silence, a missing side or a single clear voice cannot clear an interior conflict")
+            check(!enc.consistentSides(mixed[(32000 - 7680)..<(32000 + 7680)], reference: vecs[0]),
+                "both independent sides must match the same speaker")
+            let extended = OwnerVoice.WindowChecks(sharingEnd: checksInFlight)
+            for input in [full, mixed, other, full] {
+                let raw = Array(input.dropFirst(320))
+                for (clip, view) in [(raw, checksInFlight), (input, extended)] {
+                    for reference in [vecs[0], vecs.last!] {
+                        let direct = OwnerVoice.liveVerdict(clip, encoder: enc, reference: reference)
+                        let shared = await OwnerVoice.parallelVerdict(clip, encoder: enc, reference: reference,
+                            windows: view, windowEncoder: second)
+                        check(direct == shared, "shared tails cannot hide a changed onset, owner or endpoint")
+                    }
+                }
+            }
+        }
         for input in [full, full, other, mixed, Array(full.dropFirst(512)), full,
             quick, guestEnd, quick, guestStart, quick] {
             let serial = OwnerVoice.liveVerdict(input, encoder: enc, reference: vecs[0])
@@ -194,6 +222,28 @@ import SkyfallVoice
             check(await t.authorize(probe, at: t.revision), "a strong match still runs")
             check(await t.verifiesTail(probe, at: t.revision, using: enc, focusContext: probe),
                 "a strong fresh voice can still switch")
+            // Both the original and restored onsets must still pass.
+            // Short views share an exact closing window, including
+            // across the change from preparation to final verification.
+            let edge = SpeakerEncoder(model: base.appendingPathComponent("speaker.onnx"))!
+            let visitor = Array((audio.last! + audio.last! + audio.last!).prefix(25599))
+            for length in [12960, 18080, 25599] {
+                let views = OwnerVoice.WindowChecks()
+                let extended = OwnerVoice.WindowChecks(sharingEnd: views)
+                for sample in [full, visitor, full] {
+                    let audio = Array(sample.prefix(length))
+                    let prior = Array(audio.dropFirst(320))
+                    let expected = [audio, prior].allSatisfy {
+                        OwnerVoice.liveVerdict($0, encoder: enc, reference: v, stricter: true) == .matched
+                    }
+                    for preparing in [true, false] {
+                        let result = await t.authorize(audio, at: t.revision, progress: preparing, windows: views,
+                            preparing: preparing, windowEncoder: second, sectionEncoder: edge,
+                            recoveredSamples: 320, onsetWindows: extended)
+                        check(result == expected, "short recovered audio still requires both complete checks")
+                    }
+                }
+            }
             t.remove()
         }
         gate.prepare(enc)

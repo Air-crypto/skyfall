@@ -324,9 +324,75 @@ struct WorkflowIntent: Sendable, Equatable {
         return .init(mode: .analyze, query: m[2], names: sources, destination: .answer)
     }
 
-    static func parse(_ input: String, app: String, candidates: [String], hasContext: Bool, hasDraft: Bool) -> Parse
-    {
+    static func parse(
+        _ input: String, app: String, candidates: [String], hasContext: Bool, hasDraft: Bool,
+        verifiedSpeech: Bool = false
+    ) -> Parse {
         var q = normalize(input)
+        var aliases = [String: String]()
+        if verifiedSpeech, app == WorkflowBridge.finder.bundleId, !candidates.isEmpty, q.count <= 1400,
+            let m = LocalText.match(
+                #"^(?:open|read|check|look at|use|review|view|bring up|pull up|compare|from|using|in) ([a-z0-9][a-z0-9 _'-]{1,104}\.(?:txt|md|pdf|csv|tsv|png|jpe?g|heic))(?=$|[,;? ]|\.(?: |$))"#,
+                q)
+        {
+            // ASR can join or split words in a name. Only bind a full,
+            // extension-qualified source in a file slot. The parser sees
+            // the words spoken, never any extra words from the directory.
+            var sources = [m[1]]
+            let rest = String(q.dropFirst(m[0].count))
+            if let second = LocalText.match(
+                #"^,? (?:and|with|versus|vs) ([a-z0-9][a-z0-9 _'-]{1,104}\.(?:txt|md|pdf|csv|tsv|png|jpe?g|heic))(?=$|[,;? ]|\.(?: |$))"#,
+                rest)
+            {
+                sources.append(second[1])
+            }
+            let choose = Parse.refuse("I couldn't identify each source uniquely. Select the file in Finder first.")
+            for source in sources {
+                let key = source.replacingOccurrences(of: " ", with: "")
+                let matches = candidates.filter {
+                    $0.count < 145 && LocalText.clean($0).replacingOccurrences(of: " ", with: "") == key
+                }
+                guard matches.count <= 1 else { return choose }
+                guard let name = matches.first, LocalText.clean(name) != source else { continue }
+                guard key.count >= 7, !aliases.values.contains(name),
+                    LocalText.has(#"^[a-zA-Z0-9][a-zA-Z0-9 _'-]*\.[a-zA-Z]+$"#, name),
+                    !LocalText.has(#"\b(?:and|then|or|instead|except|never|without|not|don't|cancel|wait)\b"#, source),
+                    !LocalText.has(unsafe, source), !LocalText.has(unsafe, LocalText.clean(name))
+                else { return choose }
+                aliases[source] = name
+            }
+            // A recognizer may render "in TextEdit" as "and TextEdit".
+            // Only accept the existing default reader for that exact type
+            // and require a following read question, never a second action.
+            if sources.count == 1, m[0].hasPrefix("open "),
+                let suffix = LocalText.match(
+                    #"^ and (textedit|preview),? and ((?:tell me |what |when |how |who |where |which ).+)$"#,
+                    rest),
+                (["txt", "md"].contains((m[1] as NSString).pathExtension) && suffix[1] == "textedit"
+                    || m[1].hasSuffix(".pdf") && suffix[1] == "preview"),
+                !LocalText.has(unsafe, q), !LocalNavigation.riskyTail(suffix[2]),
+                output(q) == .answer
+            {
+                q = m[0] + " in " + suffix[1] + " and " + suffix[2]
+            }
+        }
+        let visible = aliases.isEmpty ? candidates : candidates.map { name in
+            aliases.first(where: { $0.value == name })?.key ?? name
+        }
+        let result = parseLiteral(input, normalized: q, app: app, candidates: visible, hasContext: hasContext,
+            hasDraft: hasDraft)
+        guard !aliases.isEmpty, case .use(var intent) = result else { return result }
+        guard intent.mode == .analyze, aliases.keys.allSatisfy(intent.names.contains) else {
+            return .refuse("I couldn't verify the named sources in this Finder window.")
+        }
+        intent.names = intent.names.map { aliases[$0] ?? $0 }
+        return .use(intent)
+    }
+
+    private static func parseLiteral(
+        _ input: String, normalized: String, app: String, candidates: [String], hasContext: Bool, hasDraft: Bool
+    ) -> Parse {
+        var q = normalized
         // A local copy of an identified list is a single file creation.
         // Never operate the system clipboard or paste in a running app.
         if let m = LocalText.match(
@@ -353,6 +419,12 @@ struct WorkflowIntent: Sendable, Equatable {
         if hasContext || app == "com.apple.TextEdit" || app == "com.apple.Preview" {
             q = LocalText.replace(
                 #"^get (?:me|us) (?:the )?(?=contact (?:information|info|details)\b)"#, q, "tell me the ")
+            // A complete deadline question about the document is a field
+            // read. A date, recipient, amount, or second verb won't match.
+            if LocalText.has(
+                #"^(?:and )?(?:when|what date|by (?:when|what date)) (?:do (?:i|we) (?:have|need) to|must (?:i|we)) pay(?: (?:it|this|that|(?:this|the) (?:bill|invoice)))?(?: by)?$"#, q) {
+                q = "when is payment due"
+            }
         }
         let finder = app == "com.apple.finder"
         let isText = app == "com.apple.TextEdit"
@@ -583,6 +655,9 @@ struct WorkflowIntent: Sendable, Equatable {
             guard hasContext else { return .refuse("Ask me for the comparison first.") }
             return .use(.init(query: base, destination: output))
         }
+        if output == .note && !fileQuestion && hasContext && GroundedText.requestedChecklist(base) {
+            return .use(.init(query: base, destination: output))
+        }
         if output != .answer && passThrough(base) && !fileQuestion {
             return .use(.init(mode: .transfer, query: base, destination: output))
         }
@@ -595,6 +670,7 @@ struct WorkflowIntent: Sendable, Equatable {
         }
         let asks =
             Dialogue.question(q)
+            || hasContext && LocalText.has(#"^skip to (?:the )?(?:last|first|next|final|previous) (?:one|step|instruction)$"#, fold)
             || (page || hasContext)
                 && LocalText.has(
                     #"^(?:can|could|may|am|are|would|should|is|do|does|wouldn t|will|won t) (?:i|we|he|she|they|my|our|it|that|this|those|these|a|an|the) \b"#,
@@ -694,7 +770,7 @@ struct WorkflowIntent: Sendable, Equatable {
                         ? "source " + String((names.firstIndex(of: name) ?? 0) + 1) : "this document")
             }
             question = LocalText.replace(
-                #"^(?:in finder[, ]+)?(?:open|read|check|look at|use|go to|show me|bring up|pull up|view|review) (?:the )?(?:file (?:called |named )?)?(?:this document|the selected (?:file|document|pdf|image|spreadsheet)|selected (?:file|document|image|pdf|spreadsheet))(?: (?:in|with) (?:preview|textedit))?(?:(?:,? (?:and(?: then)?|then) |[,;.]+ +))"#,
+                #"^(?:in finder[, ]+)?(?:open|read|check|look at|use|go to|show me|bring up|pull up|view|review) (?:the )?(?:file (?:called |named )?)?(?:this document|the selected (?:file|document|pdf|image|spreadsheet)|selected (?:file|document|image|pdf|spreadsheet))(?: (?:in|with) (?:preview|textedit))?(?: for me)?(?:(?:,? (?:and(?: then)?|then) |[,;.]+ +))"#,
                 question)
             question = LocalText.replace(
                 #"^(?:let (?:us|me) know|can you tell me|please tell me|tell us|figure out|find out|see|ask) (?=(?:where|how|what|which|when|whether|who|why)\b)"#,

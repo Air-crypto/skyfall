@@ -86,11 +86,13 @@ public final class LitertLib: @unchecked Sendable {
     public let sessionDelete: @convention(c) (UnsafeMutableRawPointer?) -> LitertStatus
     public let sessionClone: @convention(c) (UnsafeMutableRawPointer?, UnsafeMutablePointer<UnsafeMutableRawPointer?>?) -> LitertStatus
     public let sessionRunPrefill: @convention(c) (UnsafeMutableRawPointer?, UnsafeMutablePointer<UnsafeMutableRawPointer?>?, Int) -> LitertStatus
+    public let sessionRunDecode: @convention(c) (UnsafeMutableRawPointer?, UnsafeMutablePointer<UnsafeMutableRawPointer?>?) -> LitertStatus
     public let sessionRunTextScoring: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UnsafePointer<CChar>?>?, Int, Bool, UnsafeMutablePointer<UnsafeMutableRawPointer?>?) -> LitertStatus
 
     // -- responses --
     public let responsesDelete: @convention(c) (UnsafeMutableRawPointer?) -> LitertStatus
     public let responsesGetNumCandidates: @convention(c) (UnsafeMutableRawPointer?, UnsafeMutablePointer<UInt>?) -> LitertStatus
+    public let responsesGetResponseTextAt: @convention(c) (UnsafeMutableRawPointer?, UInt, UnsafeMutablePointer<UnsafePointer<CChar>?>?) -> LitertStatus
     public let responsesHasScoreAt: @convention(c) (UnsafeMutableRawPointer?, UInt, UnsafeMutablePointer<Bool>?) -> LitertStatus
     public let responsesGetScoreAt: @convention(c) (UnsafeMutableRawPointer?, UInt, UnsafeMutablePointer<Float>?) -> LitertStatus
 
@@ -145,9 +147,11 @@ public final class LitertLib: @unchecked Sendable {
         self.sessionDelete = try Self.symbol(handle, "litert_lm_session_delete", path: path)
         self.sessionClone = try Self.symbol(handle, "litert_lm_session_clone", path: path)
         self.sessionRunPrefill = try Self.symbol(handle, "litert_lm_session_run_prefill", path: path)
+        self.sessionRunDecode = try Self.symbol(handle, "litert_lm_session_run_decode", path: path)
         self.sessionRunTextScoring = try Self.symbol(handle, "litert_lm_session_run_text_scoring", path: path)
         self.responsesDelete = try Self.symbol(handle, "litert_lm_responses_delete", path: path)
         self.responsesGetNumCandidates = try Self.symbol(handle, "litert_lm_responses_get_num_candidates", path: path)
+        self.responsesGetResponseTextAt = try Self.symbol(handle, "litert_lm_responses_get_response_text_at", path: path)
         self.responsesHasScoreAt = try Self.symbol(handle, "litert_lm_responses_has_score_at", path: path)
         self.responsesGetScoreAt = try Self.symbol(handle, "litert_lm_responses_get_score_at", path: path)
         self.thinkingConfigCreate = try Self.symbol(handle, "litert_lm_thinking_config_create", path: path)

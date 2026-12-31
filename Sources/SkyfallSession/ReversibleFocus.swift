@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Carbon.HIToolbox
 import Foundation
 import SkyfallCore
 
@@ -47,8 +48,9 @@ final class ReversibleFocus: FocusReceipt {
         guard words.utf8.count < 180, !words.contains(where: \.isNewline),
             !OwnerRequest.sayingToSomeoneElse(words), !RequestGate.withdrawsAction(words),
             ConversationalSpeech.addressedPart(words) == words else { return nil }
-        let framed = LocalText.replace(#"^(?:(?:ok(?:ay)?|um+|uh+|erm|hmm|so|now|let['’]s)[,.! ]+){1,4}"#,
-            OwnerRequest.withoutAddress(words))
+        let spoken = OwnerRequest.withoutAddress(words)
+        let framed = NaturalRequest.framedSwitch(spoken) ??
+            LocalText.replace(#"^(?:(?:ok(?:ay)?|um+|uh+|erm|hmm|so|now|let['’]s)[,.! ]+){1,4}"#, spoken)
         // Validate the words carrying the target after stripping exactly
         // the same request frame as the final planner. Contractions and
         // "go ahead and" can be in the frame, never in an app name.
@@ -72,6 +74,47 @@ final class ReversibleFocus: FocusReceipt {
             ? app : nil
     }
 
+    /// A navigation phrase can grow into a relative direction, URL, or
+    /// document name even when the partial transcript matches an app.
+    /// Without a pause require an app verb and an unambiguous installed
+    /// name. Other requests keep their normal acoustic boundary.
+    nonisolated static func permitsContinuousPreview(_ words: String, app: AppRef) -> Bool {
+        guard !FocusBoundary.longerNames.contains(app.bundleId),
+            !OwnerRequest.reportsInstruction(words), !RequestGate.deferredNavigation(words),
+            OwnerRequest.directed(words),
+            !LocalText.has(#"\b(?:go to|back to|take me|document|tab|window|page)\b"#, words),
+            !LocalText.has(#"\b(?:the|a|an)\b"#, words) || LocalText.has(#"\b(?:app|application|browser)[.!?]$"#, words),
+            NamedWindow.preview(words) == nil, WindowRole.request(words) == nil else { return false }
+        let normalized = NaturalRequest.normalize(OwnerRequest.withoutAddress(words))
+        guard LocalText.has(#"^(?:open|launch|activate|bring up|pull up|switch to) "#, normalized),
+            let name = PersonalIntent.explicitLaunch(normalized),
+            PersonalIntent.independentApp(normalized)?.bundleId == app.bundleId else { return false }
+        let compact = LocalText.folded(app.name).replacingOccurrences(of: " ", with: "")
+        return name.replacingOccurrences(of: " ", with: "") == compact
+            || WebsiteRequest.browser(name, choices: WebsiteRequest.browsers)?.bundleId == app.bundleId
+    }
+
+    /// A complete request to return can end with a brief statement of
+    /// purpose ("for a look"). Resolve only the explicit switch before
+    /// it, never any words in the purpose. This is NOT a launch intent.
+    /// Its only consumer requires the exact previous window and PID.
+    nonisolated static func namedReturn(_ words: String) -> AppRef? {
+        guard words.utf8.count <= 138, !words.contains(where: \.isNewline),
+            let parts = LocalText.match(
+                #"^((?:(?:can|could|would|will) you (?:please )?)?(?:(?:take me|bring me|get me|switch|go) back to|return to) (?:the )?([a-z][a-z0-9 ]{1,47}?)) for an? ([a-z]{2,14})[?.]$"#,
+                words),
+            parts[3] == parts[3].lowercased(),
+            !LocalText.has(#"\b(?:if|or|and|after|before|unless|later|but|then|wait|not|never|stop|no|only|without|instead|tab|file|folder|site|window|document|private|incognito|account|login|passcode|password|payment|purchase|search|lookup|download|upload|message|click|press|delete|send|save|install|cancel)\b"#, words),
+            !OwnerRequest.sayingToSomeoneElse(words), !OwnerRequest.reportsInstruction(words),
+            !RequestGate.withdrawsAction(words), !RequestGate.deferredNavigation(words),
+            !DialogueFollow.unfinished(words), ConversationalSpeech.addressedPart(words) == words,
+            let app = candidate("switch back to " + parts[2]),
+            LocalText.folded(app.name) == LocalText.folded(parts[2])
+                || WebsiteRequest.browser(parts[2], choices: WebsiteRequest.browsers)?.bundleId == app.bundleId
+        else { return nil }
+        return app
+    }
+
     /// The start of "now" can look like "no" or "not" before the
     /// speaker has finished that word. While ambiguous, freeze the entire
     /// ledger. This can only postpone undoing the existing preview.
@@ -93,9 +136,10 @@ final class ReversibleFocus: FocusReceipt {
         guard words.utf8.count <= 500, !words.contains(where: \.isNewline),
             ConversationalSpeech.addressedPart(words) == words,
             let parts = LocalText.match(
-                #"^(.{2,160}?)[,.!? ]+((?:but[, ]+)?(?:only if|if|unless|or|after|before|later|tomorrow|instead|not|never|no|wait|actually|except|hold on|scratch that|don['’]t|(?:sorry[, ]+)?i (?:mean|meant))\b.*)$"#,
+                #"^(.{2,160}?)[,.!? ]+((?:but[, ]+)?(?:only if|if|unless|or|after|before|later|tomorrow|instead|not|never|no|wait|actually|except|hold on|scratch that|when|once|as soon as|don['’]t|(?:sorry[, ]+)?i (?:mean|meant))\b.*)$"#,
                 words),
             !LocalText.has(#"^if you (?:can|could|would|don['’]t mind)[,.?! ]*$"#, parts[2]),
+            !LocalText.has(#"^(?:when|once|as soon as)\b"#, parts[2]) || RequestGate.deferredNavigation(words),
             candidate(parts[1])?.bundleId == destination else { return false }
         return true
     }
@@ -153,10 +197,24 @@ final class ReversibleFocus: FocusReceipt {
     }
 
     @discardableResult func restore() -> Bool {
+        restore(within: 8)
+    }
+
+    /// Unlike "never mind", a new explicit return names its own target.
+    /// The original app and both windows still have to be unchanged.
+    func returnToOriginal(_ app: AppRef) -> Bool {
+        guard app.bundleId == source.bundleIdentifier, let path = app.url,
+            source.bundleURL?.standardizedFileURL.path == URL(fileURLWithPath: path).standardizedFileURL.path,
+            !IsSecureEventInputEnabled(), !SkyfallCore.focusedFieldIsSecure(pid: source.processIdentifier),
+            !SkyfallCore.focusedFieldIsSecure(pid: target.processIdentifier) else { return false }
+        return restore(within: 30)
+    }
+
+    private func restore(within limit: TimeInterval) -> Bool {
         guard !consumed else { return false }
         consumed = true
         let elapsed = ProcessInfo.processInfo.systemUptime - started
-        guard (0...8).contains(elapsed), Self.noInput(for: elapsed), permitted(), stillInFront,
+        guard (0...limit).contains(elapsed), Self.noInput(for: elapsed), permitted(), stillInFront,
             let prior = Self.window(source, single: false), original.isSame(as: prior),
             !source.isTerminated, NSWorkspace.shared.frontmostApplication?.processIdentifier == target.processIdentifier,
             Self.noInput(for: ProcessInfo.processInfo.systemUptime - started), permitted() else { return false }

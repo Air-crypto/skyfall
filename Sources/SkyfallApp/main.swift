@@ -53,6 +53,7 @@ if arguments.first == "--access-check" {
     let p = Permissions().snapshot()
     if p.accessibility { print(TargetReader.preflightSummary()) }
     print("accessibility=\(p.accessibility) screen=\(p.screenRecording) microphone=\(p.microphone)")
+    print("speakerVerification=\(OwnerVoice.shared.verifiesSpeaker)")
     exit(0)
 }
 

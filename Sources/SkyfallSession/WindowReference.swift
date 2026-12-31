@@ -27,26 +27,39 @@ enum WindowRole: String, CaseIterable, Sendable {
 
     /// Parse the request once for both bare roles and qualified titles. The
     /// noun phrase stays intact until a single live window can verify it.
-    fileprivate static func object(_ raw: String, titleOnly: Bool = false) -> String? {
+    fileprivate static func object(_ raw: String, titleOnly: Bool = false, allowBareApp: Bool = false) -> String? {
         guard raw.utf8.count <= 210, !raw.contains(where: \.isNewline),
             titleOnly || LocalText.has(#"\b(?:spreadsheet|sheet|presentation|slides|deck|pdf|editor|processor|player|note|document|in|and)\b"#, raw)
         else { return nil }
         var words = LocalText.replace(
             #"^(?:(?:hey skyfall|skyfall|hey(?=[, ]+(?:can|could|would)\b)|ok(?:ay)?|all right|alright|oh|um+|uh+|ah+|erm+|so|please|now|just|then|let['’]s|can you|could you|would you|will you|can we|could we)[, ]+){0,5}"#, raw)
         if let courtesy = LocalText.match(
-            #"^(?:yeah[, ]+)?(?:(?:do|would|could) you )?mind[, ]+(?:(?:uh+|um+|ah+)[, ]+)?(opening|bringing|pulling|switching) (.+)$"#,
+            #"^(?:yeah[, ]+)?(?:(?:(?:do|would|could) you )?mind|any chance of)[, ]+(?:(?:uh+|um+|ah+)[, ]+)?(opening|bringing|pulling|switching) (.+)$"#,
             words) {
             words = String(courtesy[1].dropLast(3)) + " " + courtesy[2]
         }
-        let phrase = LocalText.replace(#"(?:,? (?:please|again|for me|real quick|for (?:a|one) (?:sec|second|moment|minute|bit)|without changing (?:it|anything))){0,2}[.!?]*$"#, words)
+        words = LocalText.replace(#"^((?:switch|go|jump|hop|take me)(?: back)?) into (?=(?:the|that) )"#,
+            words, "$1 to ")
+        var phrase = LocalText.replace(#"(?:,? (?:please|again|for me|real quick|for (?:a|one) (?:sec|second|moment|minute|bit)|without changing (?:it|anything))){0,2}[.!?]*$"#, words)
+        if !titleOnly, let change = LocalText.match(
+            #"^((?:switch (?:back )?to|go (?:back )?to|bring up|pull up|show me|take me to) (?:the|my|that) ([a-z ]{3,40}?)),? instead$"#, phrase),
+            role(change[2].lowercased()) != nil {
+            phrase = change[1]
+        }
+        if allowBareApp,
+            let part = LocalText.match(#"^(?:show me|let me see|i(?:['’]d| would) like to see) (?!the |my |that )([a-z0-9 ]{3,87})$"#, phrase) {
+            return part[1].lowercased()
+        }
         if let part = LocalText.match(
-            #"^(?:(?:switch|go|jump|hop|flip|head)(?: back| over)? to|get(?: me)? back to|back to|return to|take me(?: back| over)? to|bring up|pull up|open(?: up)?|show me|(?:take a )?look at|let me see|i(?:['’]d| would) like to see|(?:start|begin) with) (?:the|my|that) ([a-z0-9 ]{3,87}?)$"#, phrase) {
+            #"^(?:(?:switch|go|jump|hop|flip|head)(?: back| over)? to|get(?: me)? back to|back to|return to|take me(?: back| over)? to|bring up|pull up|open(?: up)?|show me|(?:(?:have|take) a )?look at|let me see|(?:can|could|may) i see|i(?:['’]d| would) like to see|(?:start|begin) with) (?:the|my|that) ([a-z0-9 ]{3,87}?)$"#, phrase) {
             if part[1].lowercased() == "player", !LocalText.has(#"\b(?:back to|return to) (?:the|my|that) player$"#, phrase) {
                 return nil
             }
             return part[1].lowercased()
         }
-        if let part = LocalText.match(#"^(?:bring|pull|get) (?:the|my|that) ([a-z0-9 ]{3,87}?) (?:back )?up(?: on (?:my |the )?screen)?$"#, phrase),
+        // A directional complement can follow the object. Require the
+        // whole motion, including its last word, before binding a role.
+        if let part = LocalText.match(#"^(?:bring|pull|get) (?:the|my|that) ([a-z0-9 ]{3,87}?) (?:back )?(?:up(?: on (?:my |the )?screen)?|to the (?:front|foreground)|to front|in front of me|into (?:view|focus))$"#, phrase),
             part[1].lowercased() != "player" { return part[1].lowercased() }
         return nil
     }
@@ -54,6 +67,15 @@ enum WindowRole: String, CaseIterable, Sendable {
     static func request(_ raw: String) -> Self? {
         guard let label = object(raw) else { return nil }
         return role(label)
+    }
+
+    /// Without an ordering phrase or a verb, a window name by itself
+    /// is not a command to locate those words on the current screen.
+    static func bareReference(_ raw: String) -> Bool {
+        guard raw.utf8.count <= 40, !raw.contains(where: \.isNewline),
+            let part = LocalText.match(#"^(?:the|my|that) ([a-z]+(?: [a-z]+){0,2})[,.!]*$"#, raw)
+        else { return false }
+        return role(part[1].lowercased()) != nil
     }
 
     /// A shared verb can govern consecutive window references. Qualify
@@ -95,6 +117,18 @@ enum WindowRole: String, CaseIterable, Sendable {
         let command = SpokenApplication.namedSwitch(words) ?? NaturalRequest.normalize(words)
         guard let app = PersonalIntent.independentApp(command), !DocumentInput.webApps.contains(app.bundleId),
             app.bundleId != "com.apple.finder" else { return nil }
+        return uniqueRole(for: app)
+    }
+
+    /// Asking Launch Services for every document type can block speech
+    /// processing. First rule out targets which cannot possibly satisfy
+    /// runningApp(). A match still has to pass every live handler check.
+    static func uniqueRole(for app: AppRef) -> WindowRole? {
+        guard !app.bundleId.isEmpty, app.bundleId != "com.apple.finder",
+            !DocumentInput.webApps.contains(app.bundleId), app.url != nil else { return nil }
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleId)
+        guard running.count == 1, let process = running.first, !process.isTerminated,
+            process.activationPolicy == .regular, !process.isHidden else { return nil }
         let roles = allCases.filter { $0.runningApp() == app }
         return roles.count == 1 ? roles.first : nil
     }
@@ -102,8 +136,18 @@ enum WindowRole: String, CaseIterable, Sendable {
     /// "Wait" alone and all pending cancellations retain their original
     /// meaning. Only an idle, complete request can introduce a new return.
     static func idleReturn(_ raw: String) -> String? {
-        guard raw.utf8.count <= 180, let m = LocalText.match(
-            #"^wait[, ]+((?:go back to|switch back to|take me back to|return to) .+)$"#, raw),
+        guard raw.utf8.count <= 180, !raw.contains(where: \.isNewline) else { return nil }
+        if let m = LocalText.match(
+            #"^wait[, ]+((?:go back to|switch back to|take me back to|return to) .+)$"#, raw) {
+            return request(m[1])?.command
+        }
+        // A hold on its own still stops work. When there is no active,
+        // pending or queued task, a full second question can specify a
+        // window role. Keep the referent explicit and the title out.
+        guard raw.last == "?", let m = LocalText.match(
+            #"^(?:ok(?:ay)?[, ]+)?(?:hold on|hang on|one moment)[,.] +((?:can|could|would|will) you (?:please )?(?:go|jump|switch|return|pull|bring|take|get) [a-z ]{3,66}\?)$"#, raw),
+            !OwnerRequest.sayingToSomeoneElse(raw), !OwnerRequest.reportsInstruction(raw),
+            !RequestGate.withdrawsAction(m[1]), !RequestGate.deferredNavigation(m[1]),
             let role = request(m[1]) else { return nil }
         return role.command
     }
@@ -144,11 +188,10 @@ enum WindowRole: String, CaseIterable, Sendable {
         guard runningApp() == target,
             let process = NSRunningApplication.runningApplications(withBundleIdentifier: target.bundleId).first,
             let window = ReversibleFocus.window(process, single: true),
-            let title = PersonalCommands.attr(window.element, "AXTitle") as? String,
+            let (name, doc) = PersonalSurface.details(window.element), let title = name,
             !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
             !["open", "save", "save as", "choose", "export", "print"].contains(title.lowercased())
         else { return nil }
-        let doc = PersonalSurface.doc(window.element)
         if self == .pdf, doc?.pathExtension.lowercased() != "pdf" { return nil }
         if self == .spreadsheet, let doc, !["numbers","xlsx","xls","ods","csv","tsv"].contains(doc.pathExtension.lowercased()) {
             return nil
@@ -187,8 +230,7 @@ struct NamedWindow: Equatable {
             guard let app = SpokenApplication.matches(part[3], in: AppIndex.shared.apps),
                 WebsiteRequest.home(part[1]) == nil, PersonalIntent.independentApp("open " + part[1]) == nil
             else { return nil }
-            let possible = WindowRole.allCases.filter { $0.runningApp() == app }
-            guard possible.count == 1, let only = possible.first else { return nil }
+            guard let only = WindowRole.uniqueRole(for: app) else { return nil }
             role = only
             words = part[1]
             named = app
@@ -266,12 +308,66 @@ struct OpenDocumentTitle: Equatable {
         return Self(title: name, question: nil, frontOnly: false)
     }
 
+    /// An unqualified "go to" can also be a website, an app, or a
+    /// location. It can *only* preview an existing file after resolving
+    /// the definite noun phrase to one window. Never use it to launch.
+    static func preview(_ raw: String) -> Self? {
+        guard raw.utf8.count <= 180, !raw.contains(where: \.isNewline),
+            LocalText.has(#"\b(?:the|my|that) "#, raw),
+            !LocalText.has(#"[:/“”";]|\b(?:if|unless|except|tomorrow|once|maybe|actually|instead|wait|today|yet|just in case|later|bottom|top|start|beginning|end|home|homepage|inbox|address|link|result|url|domain|dot|http|https|search|first|left|right|last|previous|scroll)\b"#, raw),
+            !OwnerRequest.sayingToSomeoneElse(raw), !OwnerRequest.reportsInstruction(raw),
+            !RequestGate.withdrawsAction(raw), ConversationalSpeech.addressedPart(raw) == raw
+        else { return nil }
+        if let request = display(raw) { return request }
+        guard LocalText.has(#"\bgo (?:back |over )?to (?:the|my|that) "#, raw),
+            let name = WindowRole.object(raw, titleOnly: true), safe(name),
+            WindowRole.role(name) == nil, NamedWindow.parse(raw) == nil,
+            WebsiteRequest.home(name) == nil, PersonalIntent.independentApp("open " + name) == nil,
+            BrowserRoute(raw) == nil, TabMotion.request(raw) == nil else { return nil }
+        return Self(title: name, question: nil, frontOnly: false)
+    }
+
+    /// Bind just the question to the already selected document. A
+    /// newly mentioned title or an unrelated task gets no such receipt.
+    func followUp(_ raw: String) -> String? {
+        guard let pair = WindowQuestion.switchAndRead(raw), Self.preview(pair[1]) == self,
+            let source = Self.source(raw), source.title == title, !source.frontOnly
+        else { return nil }
+        return source.question
+    }
+
+    /// "Go to the store" should not switch to a document just because
+    /// its name includes "store". A shortened destination must account
+    /// for the entire filename after removing a shared project prefix.
+    func matchesFile(_ target: String, from source: String) -> Bool {
+        let destination = LocalText.tokens(target)
+        let request = LocalText.tokens(title)
+        let previous = LocalText.tokens(source)
+        guard !request.isEmpty, destination != previous, destination.suffix(request.count).elementsEqual(request)
+        else { return false }
+        let prefix = destination.dropLast(request.count)
+        return prefix.isEmpty || (prefix.count < previous.count && previous.starts(with: prefix))
+    }
+
     /// Preserve a qualified source before any field parser simplifies
     /// the question. Only a verified title may remove the suffix.
     static func source(_ raw: String) -> Self? {
+        // Resolve the same printed field whether the document is
+        // named before or after it. An explicit role, app or website
+        // keeps its own resolver. A title cannot launch anything.
+        if let pair = WindowQuestion.switchAndRead(raw),
+            LocalText.has(#"\b(?:go to|switch|return|back to|bring|pull|get|head|jump|hop|take me)\b"#, pair[1]),
+            let name = WindowRole.object(pair[1], titleOnly: true), safe(name),
+            WindowRole.role(name) == nil, NamedWindow.preview(pair[1]) == nil,
+            WebsiteRequest.home(name) == nil, PersonalIntent.independentApp("open " + name) == nil,
+            let question = WindowQuestion.reading(pair[2]),
+            LabelAnswer.fields(question) != nil || VisibleTotal.parse(question) != nil,
+            WindowQuestion.permitted(question), !WindowQuestion.specifiesSource(question) {
+            return Self(title: name, question: question, frontOnly: false)
+        }
         guard raw.utf8.count < 340, !raw.contains(where: \.isNewline),
             let parts = LocalText.match(
-                #"^(.{3,210}?) (?:in|on|from) (the|this|my|that) ([a-z0-9]+(?: [a-z0-9]+){0,4}?)(?:,? (?:again|please|for me))?[.!?]*$"#, raw),
+                #"^(?:(?:(?:please|could you|can you|would you) )?remind me[, ]+(?=(?:what|how much|when|where|who|which)\b))?(.{3,210}?) (?:in|on|from) (the|this|my|that) ([a-z0-9]+(?: [a-z0-9]+){0,4}?)(?:,? (?:again|please|for me))?[.!?]*$"#, raw),
             LocalText.has(#"^(?:(?:okay|ok|now|and|so|please|sorry|just|can you|could you)[, ]+){0,4}(?:what|how (?:much|many)|who|when|where|which|read|tell me|give me|is there|how about|what about)\b"#, parts[1]),
             safe(parts[3]), !LocalText.has(
                 #"\b(?:pdf|sheet|spreadsheet|deck|slides|presentation|note|text editor|word processor|here|morning|afternoon|evening|past|future|world|country|city|room|context|conversation|history|list|table|selection|answer|result|document)$"#,
@@ -317,8 +413,20 @@ struct WindowQuestion {
     static func specifiesSource(_ raw: String) -> Bool {
         guard raw.utf8.count <= 410 else { return false }
         guard LocalText.has(
-            #"\b(?:what|how many|how much|when|who|where|which|find|read|tell me|give me|show me|is there|how about|what about)\b"#, raw) else { return false }
+            #"\b(?:what|how many|how much|when|who|where|which|find|read|extract|tell me|give me|show me|is there|how about|what about)\b"#, raw) else { return false }
         if suffix(raw) != nil || OpenDocumentTitle.source(raw) != nil { return true }
+        // A switch followed by a read binds the source even when the
+        // read itself cannot be admitted. In particular an installed
+        // app name may not contain a noun like "document". Never let a
+        // failed switch or rolled-back preview retarget the question.
+        if let pair = switchAndRead(raw) {
+            let action = pair[1]
+            if WindowRole.request(action) != nil || NamedWindow.preview(action) != nil
+                || OpenDocumentTitle.preview(action) != nil { return true }
+            if let app = ReversibleFocus.candidate(action), !DocumentInput.webApps.contains(app.bundleId) {
+                return true
+            }
+        }
         // An apparent source at the start may have failed title or grammar
         // validation. Never redirect its question to the foreground window.
         return LocalText.has(
@@ -339,27 +447,37 @@ struct WindowQuestion {
 
     static func safeEnding(_ raw: String) -> Bool {
         !LocalText.has(#"\b(?:pin|passcodes?|passwords?|secrets?|credential[s]?|2fa|tokens?|api key|upload|download|paste|delete|save|install|post|run|move|transfer|publish|pay|send|type|activate|open|launch|switch)\b"#, raw)
-            && !LocalText.has(#"\b(?:a|an|the|this|these|and|then|but|to|my|your|what|whose|of|for|on|about|with|at|from|in|by|or|if|which)[,.!? ]*$"#, raw)
+            && (!LocalText.has(#"\b(?:a|an|the|this|these|and|then|but|to|my|your|what|whose|of|for|on|about|with|at|from|in|by|or|if|which)[,.!? ]*$"#, raw)
+                || (LocalText.has(#"[a-z][\-‐‑](?:in|on|by)[.?!]*$"#, raw) && LabelAnswer.subjectQuestion(raw) != nil)
+                || LabelAnswer.compoundQuestion(raw))
     }
 
     static func permitted(_ raw: String) -> Bool {
         guard raw.utf8.count <= 220, !raw.contains(where: \.isNewline), safeEnding(raw),
             LocalText.has(#"^(?:(?:please|now|can you|could you|tell me|show me|read me)[, ]+){0,3}(?:what|how many|how much|when|who|where|which)\b"#, raw)
-                || LabelAnswer.fields(raw) != nil || VisibleTotal.parse(raw) != nil,
+                || LabelAnswer.fields(raw) != nil || VisibleTotal.parse(raw) != nil || VisibleColumn(raw) != nil
+                || LabelAnswer.subjectQuestion(raw) != nil,
             !LocalText.has(#"["“”;]|\b(?:but|then|or|if|except|unless|later|wait|cancel|instead|stop|never|search|write|save|press|ask|insert|edit|enter|upload|run|post|delete|send|rename|approve|deny|password|pay|hey|skyfall)\b"#, raw),
             !DialogueFollow.unfinished(raw), !OwnerRequest.sayingToSomeoneElse(raw),
             !RequestGate.withdrawsAction(raw), ConversationalSpeech.addressedPart(raw) == raw
         else { return false }
-        return DialogueFollow.safeQuestion(raw) || VisibleTotal.parse(raw) != nil || LabelAnswer.fields(raw) != nil
+        return DialogueFollow.safeQuestion(raw) || VisibleTotal.parse(raw) != nil || LabelAnswer.subjectQuestion(raw) != nil
+            || LabelAnswer.fields(raw) != nil || VisibleColumn(raw) != nil
     }
 
     static func parse(_ raw: String) -> Self? {
         guard raw.utf8.count <= 410, !raw.contains(where: \.isNewline),
-            LocalText.has(#"\b(?:what|how many|how much|when|who|where|which|read|find|show me|give me|tell me|is there|how about|what about)\b"#, raw)
+            LocalText.has(#"\b(?:what|how many|how much|when|who|where|which|read|find|extract|show me|give me|tell me|is there|how about|what about)\b"#, raw)
         else { return nil }
         if let source = suffix(raw) {
             let words = LocalText.replace(#"^(?:just )?out of curiosity[, ]+"#, source[1])
-            guard let question = reading(words), !specifiesSource(question), permitted(question) else { return nil }
+            let simple = WindowRole.role(source[3].lowercased())
+            // A source can be repeated after the question. Require the
+            // same role and no second title, qualifier or foreground claim.
+            if let simple, ["the", "that"].contains(source[2].lowercased()),
+                let task = switched(words, repeatedSource: simple) { return task }
+            let whole = simple == .spreadsheet ? VisibleColumn.inSheet(words) ?? words : words
+            guard let question = reading(whole), !specifiesSource(question), permitted(question) else { return nil }
             let target = "switch to the " + source[3]
             let named = NamedWindow.preview(target)
             let note = source[3].lowercased() == "note"
@@ -368,12 +486,26 @@ struct WindowQuestion {
             else { return nil }
             return Self(role: role, question: question, named: named, frontOnly: here)
         }
-        guard let parts = LocalText.match(
-            #"^(.{2,185}?)(?:[,.?! ]+(?:and then|and|then|after that)[,.?! ]+|[,.?!] +)(?=(?:(?:um+|uh+|please|now|can you|could you|tell me|show me|read me)[,. ]+){0,3}(?:what|how many|how much|when|who|where|which|read (?:out|me) the|find the|tell me the|show me the|give me the)\b)(.{2,220})$"#, raw)
+        return switched(raw)
+    }
+
+    /// Split only a complete switch and a separate read request. Nothing
+    /// after that boundary can rename the destination or execute a step.
+    fileprivate static func switchAndRead(_ raw: String) -> [String]? {
+        guard raw.utf8.count <= 410, !raw.contains(where: \.isNewline),
+            LocalText.has(#"\b(?:what|who|where|which|when|how|read|extract|find|tell|show|give)\b"#, raw)
         else { return nil }
+        return LocalText.match(
+            #"^(.{2,185}?)(?:[,.?! ]+(?:and then|and|then|after that)[,.?! ]+|[,.?!] +)(?=(?:(?:um+|uh+|please|now|can you|could you|let me know|remind me|tell me|show me|read me)[,. ]+){0,3}(?:what|how many|how much|when|who|where|which|read (?:(?:out|me) )?the|extract the|find the|tell me the|show me the|give me the)\b)(.{2,220})$"#, raw)
+    }
+
+    private static func switched(_ raw: String, repeatedSource: WindowRole? = nil) -> Self? {
+        guard let parts = switchAndRead(raw) else { return nil }
+        let phrase = repeatedSource == .spreadsheet ? VisibleColumn.inSheet(parts[2]) ?? parts[2] : parts[2]
+        guard let question = reading(phrase), !specifiesSource(question), permitted(question) else { return nil }
         let named = NamedWindow.preview(parts[1])
         guard let role = named?.role ?? WindowRole.forContinuation(parts[1]),
-            let question = reading(parts[2]), permitted(question) else { return nil }
+            repeatedSource == nil || (named == nil && role == repeatedSource) else { return nil }
         return Self(role: role, question: question, named: named, switchWords: parts[1])
     }
 
@@ -399,6 +531,19 @@ struct WindowQuestion {
             question.map({ permitted($0) && !specifiesSource($0) }) != false
         else { return nil }
         return (plan, question)
+    }
+
+    /// A separate read request can arrive before the ordinary switch
+    /// pause. Only the earlier, independently decoded switch is eligible
+    /// for preview. The later words cannot amend its destination.
+    static func confirmsSwitch(_ text: String, prefix: String) -> Bool {
+        guard let read = parse(text), let command = read.switchWords, read.named == nil, !read.frontOnly,
+            LocalText.tokens(prefix) == LocalText.tokens(command),
+            !specifiesSource(read.question), !RequestGate.isStop(text),
+            !RequestGate.withdrawsAction(text), !RequestGate.deferredNavigation(text),
+            !OwnerRequest.sayingToSomeoneElse(text), !OwnerRequest.reportsInstruction(text),
+            ConversationalSpeech.addressedPart(text) == text else { return false }
+        return !LocalText.has(#"\b(?:but|if|unless|or|before|after|sorry|actually|instead|maybe|first|later|wait|stop|hold|cancel|tomorrow|never|not|no|private|incognito|password|pay|delete|submit|send|share|type|close|quit)\b"#, text)
     }
 
     static func completesPreview(_ text: String, title: NamedWindow?, bundle: String) -> Bool {
@@ -442,12 +587,29 @@ struct PendingWindowRead: Sendable {
 }
 
 struct WindowReference: Sendable {
+    func sameSource(as other: WindowReference) -> Bool {
+        app == other.app && role == other.role && identifies(other)
+    }
+
     let role: WindowRole
     let app: AppRef
     let pid: pid_t
     let window: AXRef
     let document: URL?
     let titleHash: Int
+    /// A follow-up derived from an earlier answer can read only a
+    /// literal value in that revision. It cannot run the general reader.
+    var citedRevision: FileRevision? = nil
+
+    /// Imported documents may only expose a window title. Its prefix
+    /// can narrow a destination, but never make this a file-backed target.
+    var projectLabel: String? {
+        if let document { return document.isFileURL ? document.deletingPathExtension().lastPathComponent : nil }
+        guard role == .spreadsheet || role == .presentation || role == .writer,
+            let fields = PersonalSurface.details(window.element), fields.document == nil,
+            let title = fields.title, title.hashValue == titleHash else { return nil }
+        return title
+    }
 
     private func identifies(_ live: WindowReference) -> Bool {
         return live.pid == pid && window.isSame(as: live.window)
@@ -479,6 +641,27 @@ struct WindowReference: Sendable {
 /// Accept a hesitation within an exact installed name, or omit an
 /// unambiguous vendor or product suffix. A prefix of a word never suffices.
 enum SpokenApplication {
+    /// Resolve a reference to a visible program with the same language
+    /// used for a visible document. Require the whole installed name and
+    /// one running copy. This must never turn “show me my …” into a launch.
+    static func visibleSwitch(_ raw: String) -> String? {
+        guard raw.utf8.count <= 180, !raw.contains(where: \.isNewline),
+            LocalText.has(#"\b(?:the|show me|let me see|like to see) "#, raw),
+            let object = WindowRole.object(raw, titleOnly: true, allowBareApp: true),
+            !LocalText.has(#"\b(?:my|your|his|her|their|our|that|file|folder|tab|link|message|website|account|passwords?|named|called|if|when|later)\b"#, raw),
+            WebsiteRequest.home(object) == nil,
+            let app = PersonalIntent.independentApp("switch to " + object),
+            app.bundleId != "com.apple.finder",
+            LocalText.folded(app.name) == object,
+            let path = app.url else { return nil }
+        let copies = NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleId)
+        guard copies.count == 1, let running = copies.first, running.activationPolicy == .regular,
+            !running.isHidden, !running.isTerminated,
+            running.bundleURL?.standardizedFileURL.path == URL(fileURLWithPath: path).standardizedFileURL.path
+        else { return nil }
+        return "switch to " + app.name
+    }
+
     static func matches(_ name: String, in apps: [AppRef]) -> AppRef? {
         let use = name.lowercased().replacingOccurrences(of: ",", with: "")
         guard LocalText.has(#"^[a-z0-9]+(?: [a-z0-9]+){0,3}$"#, use),

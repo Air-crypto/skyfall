@@ -22,13 +22,13 @@ The build produces `.build/Skyfall.app`. Without a signing identity the package 
 | Resources | [The allowlist](../config/runtime-files.json) covers four dynamic libraries and the app resources. The build verifies every selected file before linking and packaging. It never launches the upstream app. |
 | Swift | [build.py](../Tools/build.py) compiles the Swift sources into six supporting modules and one app executable. The app, session and onboarding modules use Swift 5 language mode. The other modules use Swift 6 mode. |
 | Speaker model | [fetch.py](../Tools/fetch.py) verifies the ERes2Net model against [assets.json](../config/assets.json). Tests can fetch the public WAV fixtures separately. |
-| Package | [package.py](../Tools/package.py) creates the app in a staging directory and verifies its signature before moving it into place. The production package leaves diagnostic control disabled. |
+| Package | [package.py](../Tools/package.py) stages the app, signs the visual helper and verifies the bundle before moving it into place. The production package leaves diagnostic control disabled. The [3D model pack](visuals.md) is a separate download. |
 
 To use a disk image already on hand, set `SKYFALL_DMG` to its absolute path. The same checks apply. The cached runtime, downloaded model and build output stay in `.build/`. `make clean` removes that directory, including optional downloaded weights. Installed apps and Application Support data are separate.
 
 ## Sign and install
 
-1. Use a code-signing identity in your macOS login keychain. `security find-identity -v -p codesigning` lists available identities. Keep the private key and signing details on your Mac.
+1. Use a code-signing identity in your macOS login keychain. `security find-identity -p codesigning` lists identities, including self-signed ones that the valid-only filter can omit. Keep the private key and signing details on your Mac.
 2. Export `SIGNING_IDENTITY` as the 40-character certificate fingerprint and build the package.
 
 ```sh
@@ -74,7 +74,7 @@ For a non-prompting permission check on the installed app, run `/Applications/Sk
 ### Maintainer checklist
 
 1. Keep the app’s signing identity, bundle ID and installation path stable. Retain the separate Sparkle signing key in Keychain. The public key, account label and feed location are in [sparkle.py](../Tools/sparkle.py). An independent fork needs its own feed, identifier and signing keys.
-2. Increment both `VERSION` and `BUILD_NUMBER` in [package.py](../Tools/package.py). Run the [regression tests](testing.md). Install the reader build dependencies above and set `SIGNING_IDENTITY` locally.
+2. Increment both `VERSION` and `BUILD_NUMBER` in [package.py](../Tools/package.py). Choose a build number higher than every preview on the same feed, including previews with the same version string. Run the [regression tests](testing.md). Install the reader build dependencies above and set `SIGNING_IDENTITY` locally.
 3. Run `make release`. This includes the portable reader, fetches a checksum-pinned Sparkle framework, and adds the speaker model to the first-run download manifest. The release checks verify the app identity, updater callbacks, model manifest, disk image and both Ed25519 signatures. A changed byte must invalidate each signature.
 4. Inspect the image and scan the source and package for private data. Tag the exact commit as `v<version>`. Upload `Skyfall.dmg`, `appcast.xml` and `SHA256SUMS` from `.build/releases/v<version>/` to one draft GitHub release. Check all three hashes before publishing as **Latest**. Preserve the names and signed bytes.
 5. Verify the public download, then test an upgrade from the previous version in Applications. Check the new version, privacy grants and saved settings. Keep prior releases available for recovery.

@@ -23,8 +23,12 @@ public enum SystemPrompts {
         "coreautha", "universalaccessauthwarn", "loginwindow",
     ]
 
+    private static func visible(_ width: Double, _ height: Double, _ alpha: Double) -> Bool {
+        width >= 100 && height >= 60 && alpha > 0
+    }
+
     static func isPrompt(bundleId: String?, name: String?, width: Double, height: Double, alpha: Double) -> Bool {
-        width >= 100 && height >= 60 && alpha > 0 && owns(bundleId: bundleId, name: name)
+        visible(width, height, alpha) && owns(bundleId: bundleId, name: name)
     }
 
     /// True for a process whose windows are such prompts.
@@ -35,17 +39,24 @@ public enum SystemPrompts {
 
     /// True while a password or permission prompt of macOS is on screen.
     public static func isShowing() -> Bool {
-        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
-        return windows.contains { window in
-            let bounds = window[kCGWindowBounds as String] as? [String: Double] ?? [:]
-            let pid = window[kCGWindowOwnerPID as String] as? pid_t ?? 0
-            return isPrompt(
-                bundleId: NSRunningApplication(processIdentifier: pid)?.bundleIdentifier,
-                name: window[kCGWindowOwnerName as String] as? String,
-                width: bounds["Width"] ?? 0, height: bounds["Height"] ?? 0,
-                alpha: window[kCGWindowAlpha as String] as? Double ?? 1
-            )
+        // Always obtain a fresh snapshot. Resolve the owner only for
+        // visible windows of the right size, without converting the
+        // entire list (including unrelated window titles) to Swift.
+        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID)
+        else { return true }
+        for item in windows as NSArray {
+            guard let window = item as? NSDictionary, let bounds = window[kCGWindowBounds] as? NSDictionary,
+                let width = bounds["Width"] as? Double, let height = bounds["Height"] as? Double
+            else { return true }
+            guard visible(width, height, window[kCGWindowAlpha] as? Double ?? 1) else { continue }
+            let name = window[kCGWindowOwnerName] as? String
+            if owns(bundleId: nil, name: name) { return true }
+            let pid = window[kCGWindowOwnerPID] as? pid_t ?? 0
+            if owns(bundleId: NSRunningApplication(processIdentifier: pid)?.bundleIdentifier, name: nil) {
+                return true
+            }
         }
+        return false
     }
 
     /// True when `pid` has keyboard input protected: it is reading a password,

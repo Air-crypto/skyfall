@@ -30,6 +30,33 @@ import Foundation
             else { return nil }
             return t
         }
+        func spokenFile(_ q: String, _ files: [String]) -> WorkflowIntent? {
+            guard case .use(let t) = WorkflowIntent.parse(
+                RealSession.settledRequest(q), app: finder, candidates: files, hasContext: false, hasDraft: false,
+                verifiedSpeech: true) else { return nil }
+            return t
+        }
+        let joined = "Open BridgeToll.pdf in Preview and tell me the amount due."
+        let tolls = ["Bridge Toll.pdf", "Car Park.pdf"]
+        check(spokenFile(joined, tolls)?.names == ["Bridge Toll.pdf"], "spoken joined words")
+        check(intent(joined, tolls) == nil, "typed names remain exact")
+        check(spokenFile(joined, tolls + ["BridgeToll.pdf"]) == nil, "two visible names, same speech")
+        check(spokenFile(joined, ["Bridge Tolls.pdf"]) == nil, "no guessed spelling")
+        check(spokenFile(joined, ["Bridge_Toll.pdf"]) == nil, "punctuation stays significant")
+        check(spokenFile("Compare BridgeToll.pdf and carpark.pdf and tell me which costs less.", tolls)?.names
+            == tolls, "spoken comparison keeps source order")
+        check(spokenFile("Open Bridge Toll.pdf and tell me the amount due.", ["BridgeToll.pdf"])?.names
+            == ["BridgeToll.pdf"], "split word preserves real identity")
+        check(spokenFile("Open BridgeToll.pdf and send the amount due to the client.", tolls) == nil,
+            "source cannot add a transmission")
+        check(spokenFile("Open ../BridgeToll.pdf and tell me the amount due.", tolls) == nil, "no path repair")
+        let ride = spokenFile("Open morning.txt and text edit, and tell me who the owner is.", ["Morning.txt"])
+        check(ride?.names == ["Morning.txt"] && ride?.openFirst == true && ride?.destination == .answer
+            && ride?.query == "tell me who the owner is", "only the verified default reader with a question")
+        check(spokenFile("Open morning.txt and preview, and tell me who the owner is.", ["Morning.txt"]) == nil,
+            "never convert an incompatible app into the reader")
+        check(spokenFile("Open morning.txt and text edit, and tell me who the owner is then delete it.",
+            ["Morning.txt"]) == nil, "no edit after the question")
         func solve(
             _ q: String, _ docs: [DocumentInput], history: Dialogue = Dialogue(), prior: WorkflowAnswer? = nil
         ) -> WorkflowAnswer? {
@@ -456,6 +483,102 @@ import Foundation
             intent("Make me a new TextEdit reminder with the times.", app: editor, previous: true)?.destination
                 == .note, "reminder as a file")
         check(finder != editor, "bundle distinct")
+        do {
+            let brief = DocumentInput(label: "Schedule.txt", text: """
+                Assembly meeting
+                Setup time: 8:20 AM
+                Meeting time: 9:30 AM
+                Duration: 45 minutes
+                1. Check the sensors.
+                2. Test both channels.
+                3. Record the results.
+                """)
+            check(solve("What time does the meeting end?", [brief])?.reply.minute == 615,
+                "compute a labelled end instead of reading the start")
+            let run = DocumentInput(label: "Notes.txt",
+                text: "Team rehearsal\nStart time: 11:30 AM\nEnd time: 2:30 PM\n1. Check the lights.\n2. Close the curtain.")
+            check(solve("How long does the rehearsal last?", [run])?.numeric == 180,
+                "last as a verb never selects a list item")
+            for extra in ["\nEnd time: 10:40 AM", "\nDuration: 15 minutes", "\nMeeting time: 2 PM"] {
+                let doc = DocumentInput(label: "Check.txt", text: brief.text + extra)
+                check(solve("When does the meeting end?", [doc]) == nil, "do not merge conflicting clocks " + extra)
+            }
+            let instruction = solve("What should I do first?", [brief])
+            var local = Dialogue()
+            if let reply = instruction?.reply {
+                local.remember("What should I do first?", reply, scope: editor, at: 1)
+            }
+            let repeated = solve("Repeat that last step, please.", [brief], history: local, prior: instruction)
+            check(repeated?.reply.text == "Check the sensors.", "repeat refers to the step just read")
+            check(solve("Repeat that last step.", [run], history: local, prior: instruction)?.reply.text != "Check the lights.",
+                "an ordinal cannot cross a changed source")
+            let checklist = intent("Can you make a checklist in a new TextEdit document?", app: editor, previous: true)
+            check(checklist?.mode == .analyze && checklist?.destination == .note,
+                "a new checklist is not a request for the last individual answer")
+            check(try GroundedText.checklist(brief).reply.text ==
+                "☐ Check the sensors.\n☐ Test both channels.\n☐ Record the results.", "reformat the single verified list")
+            let multiple = DocumentInput(label: "Two.txt", text: brief.text + "\n\n" + run.text)
+            check((try? GroundedText.checklist(multiple)) == nil, "no ambiguous checklist")
+            let bill = DocumentInput(label:"Meal.pdf", text:"Subtotal: $210\nTax: $30\nGrand total: $240\nPayment due: July 30")
+            let q = intent("Could you pull up Meal dot PDF for me and tell me the grand total?", ["Meal.pdf"])
+            let total = q.flatMap {solve($0.query,[bill])}
+            check(total?.numeric == 240, "the courtesy belongs to the file opening, not the arithmetic")
+            let portion = WorkflowTools.arithmetic("Divide that by 12, please", before:total)
+            check(portion?.value == 20, "trailing spoken courtesy after a divisor")
+            let single = portion.map {WorkflowAnswer.applying($0,to:total)}
+            check(WorkflowTools.arithmetic("How about six people instead",before:single)?.value == 40,
+                "replace the divisor without dividing the previous share")
+            check(WorkflowTools.arithmetic("How about six people instead",before:total) == nil,
+                "a headcount alone cannot start a calculation")
+            let date = solve("And when is payment due?",[bill])
+            check(date?.reply.text == "Payment due: July 30", "date field without a time or a date suffix")
+            for words in ["When do we have to pay by?", "By what date must I pay this invoice?"] {
+                let deadline = intent(words, app: WorkflowBridge.viewer.bundleId, previous: true)
+                check(deadline?.mode == .analyze && deadline?.destination == .answer
+                    && deadline.flatMap({ solve($0.query, [bill]) })?.reply.text == "Payment due: July 30",
+                    "deadline as a read-only question " + words)
+            }
+            for words in ["Pay this invoice.", "When do we have to pay by and send it?",
+                "When must we pay this bill? Then pay it.", "Pay this bill by the due date."] {
+                check(intent(words, app: WorkflowBridge.viewer.bundleId, previous: true) == nil,
+                    "no payment action " + words)
+            }
+            let note = WorkflowIntent(query:"put that date",destination:.note)
+            let copy = try? WorkflowReasoner(documents:[bill],history:Dialogue(),earlier:date)
+                .solve(note,cancelled:{false},generator:{ _,_ in nil })
+            check(copy?.reply.text == "July 30", "copy a verified date only from the same document")
+            guard let items = Rows.read("Item,Quantity,Unit price\nBook,14,21\nBadge,31,7\nBag,66,3") else {
+                throw RowAnalysis.Problem.clarify("Invalid test table")
+            }
+            let ranked = try RowAnalysis(items).solve("Which item has the highest unit price?")
+            let units = try RowAnalysis(items,previous:ranked).solve("And how many of those are there?")
+            check(units.number == 14 && units.selected == [0], "resolve quantity against the ranked item")
+            check(units.rows.headers == ["Quantity"] && units.rows.data == [["14"]],
+                "a follow-up quantity cannot expose the rest of the row")
+            let quotes = [
+                DocumentInput(label: "Alpha.pdf", text: "Capacity: 18 guests\nPrice: $400\nDelivery date: April 19\nWarranty: 2 years"),
+                DocumentInput(label: "Beta.pdf", text: "Capacity: 28 guests\nPrice: $490\nDelivery date: April 10\nWarranty: 3 years")
+            ]
+            let options = solve("Which option costs less?", quotes)
+            let count = solve("What if we have twenty guests?", quotes, prior:options)
+            check(count?.winner?.index == 1 && count?.choice?.count == 20,
+                "spoken capacity replaces a cheaper proposal that does not fit")
+            let due = solve("Which one gets here by April tenth?", quotes, prior:count)
+            check(due?.winner?.index == 1 && due?.reply.text.contains("April 10") == true,
+                "a spoken ordinal day selects a documented delivery")
+            check(WorkflowSchedule.datedConstraint("before March twenty-first")?.due == "March 21"
+                && WorkflowSchedule.datedConstraint("by April 18 or May 5") == nil
+                && WorkflowSchedule.datedConstraint("by April 5 or May third") == nil
+                && WorkflowSchedule.datedConstraint("before the fifth one") == nil, "avoid competing or missing dates")
+            for quantity in ["three or ten", "five to fifteen", "15.5", "twenty one point five"] {
+                let value = try? ChoiceAnalysis.read(quotes,request:"Can they seat \(quantity) guests?")
+                check(value == nil, "avoid incomplete capacity comparison " + quantity)
+            }
+            let tied = Rows(headers:items.headers,data:items.data+[["Lamp","19","21"]])
+            let both = try RowAnalysis(tied).solve("Which item has the highest unit price?")
+            check((try? RowAnalysis(tied,previous:both).solve("How many of those are there?")) == nil,
+                "do not resolve a tied selection")
+        }
         print("Integrated checks passed", pass, "failed", failures)
         if failures > 0 { exit(1) }
     }

@@ -179,6 +179,10 @@ struct RowResponse: Sendable {
     var product: [Int]?
     var isRatio = false
     var isDifference = false
+    // A ranking can display every group while naming one winner. Track
+    // the rows behind that answer separately from the displayed table.
+    // Empty means the winning metric was tied.
+    var rankedRows: [Int]?
     var reply: Dialogue.Reply { .init(text, quantity: number) }
 }
 struct RowAnalysis {
@@ -388,6 +392,7 @@ struct RowAnalysis {
 
     func solve(_ raw: String) throws -> RowResponse {
         let q = LocalText.folded(LocalText.request(raw))
+        if let field = try rankedField(q) { return field }
         if let changed = try changeVariance(q) { return changed }
         if let same = try scopedAgain(q) { return same }
         if let difference = try pairDifference(q) { return difference }
@@ -403,6 +408,41 @@ struct RowAnalysis {
         if let narrow = try projected(q) { return narrow }
         if let derived = try product(raw, q: q) { return derived }
         return try standard(raw)
+    }
+
+    /// Resolve a pronoun only against a unique result from this same,
+    /// unchanged table. Never turn an item quantity into a count of rows.
+    private func rankedField(_ query: String) throws -> RowResponse? {
+        guard let ranked = previous?.rankedRows else { return nil }
+        let q = LocalText.replace(#"^(?:(?:and|now|so|then|okay|please) )+"#,query)
+        let implicit = LocalText.has(
+            #"^how many of (?:those|them|these) (?:are there|do (?:we|i) have|are (?:available|in stock))$"#,q)
+        let explicit = LocalText.match(
+            #"^(?:(?:what is|what s|tell me|give me|show me) (?:its|their|that one s) (.+)|(?:what is|what s|how about|what about|show me|give me) (?:the )?(.+?) (?:for|of|on) (?:it|them|that one|those))$"#,q)
+        guard implicit || explicit != nil else { return nil }
+        let ambiguous = Problem.clarify("Which item and column should I use?")
+        let fields = table.headers.indices.filter { i in
+            if implicit {
+                return ["quantity","qty","units","stock","units in stock","on hand","inventory","available units"].contains(LocalText.folded(table.headers[i]))
+            }
+            guard let explicit else { return false }
+            let name = explicit[1].isEmpty ? explicit[2]:explicit[1]
+            return Rows.forms(table.headers[i]).contains(name)
+        }
+        if !implicit && fields.isEmpty { return nil }
+        guard fields.count == 1, let c = fields.first, ranked.count == 1,
+            let i = ranked.first, table.data.indices.contains(i), table.data[i].indices.contains(c)
+        else { throw ambiguous }
+        let cell = table.data[i][c]
+        guard !cell.isEmpty, cell.count < 160, Rows.outputSafe(cell),
+            !implicit || Rows.number(cell) != nil else { throw ambiguous }
+        // Carry just the requested value into an export or a draft. Other
+        // columns of the winning row may contain unrelated private data.
+        let output = Rows(headers:[table.headers[c]],data:[[cell]])
+        var result = RowResponse(rows:output, original:table, selected:ranked, column:c,
+            text:table.headers[c]+" — "+cell, number:Rows.number(cell), note:"")
+        result.rankedRows = ranked
+        return result
     }
     /// A brief correction can change one categorical value of a verified
     /// aggregation. Do not re-run words from a document or drop earlier
@@ -597,6 +637,11 @@ struct RowAnalysis {
         }
         let named = table.named(q).filter { $0 != grouped }
         var fields = named.filter { numeric.contains($0) }
+        if fields.count > 1, LocalText.has(#"^(?:and )?how much (?:do|does|did) .+ cost$"#, q),
+            !LocalText.has(#"\b(?:per|each|average|and|or|plus|minus|multiplied|times)\b"#, LocalText.replace(#"^and "#, q)) {
+            let amount = fields.filter { LocalText.folded(table.headers[$0]) == "cost" }
+            if amount.count == 1 { fields = amount }
+        }
         if fields.count > 1 {
             let targets = fields.filter { i in
                 Rows.forms(table.headers[i]).contains { token in
@@ -721,6 +766,7 @@ struct RowAnalysis {
         var value: Decimal?
         var display: String
         var output: Rows
+        var rankedRows: [Int]?
         if let grouped, let agg = aggregate {
             var groups = [String: [Int]]()
             for i in selection { groups[table.data[i][grouped], default: []].append(i) }
@@ -738,6 +784,7 @@ struct RowAnalysis {
             var prefix = ""
             if reportLead, let strongest = pairs.first {
                 let winners = pairs.filter { $0.1 == strongest.1 }.map { $0.0 }
+                rankedRows = winners.count == 1 ? groups[strongest.0] : []
                 prefix = winners.joined(separator: " and ") + " — " + show(strongest.1) + ". "
                 if winners.count > 1 { value = nil }
             }
@@ -747,6 +794,9 @@ struct RowAnalysis {
             var pairs = try selection.map { ($0, try num($0, c)) }
             pairs.sort { a, b in a.1 == b.1 ? a.0 < b.0 : (descending ? a.1 > b.1 : a.1 < b.1) }
             selection = pairs.prefix(limit).map { $0.0 }
+            if limit == 1, !sorted, let first = pairs.first {
+                rankedRows = pairs.dropFirst().first?.1 == first.1 ? [] : [first.0]
+            }
             output = Rows(headers: table.headers, data: selection.map { table.data[$0] })
             if let agg = aggregate {
                 let n = try metric(selection, agg)
@@ -776,6 +826,7 @@ struct RowAnalysis {
         var result = RowResponse(
             rows: output, original: table, selected: selection, metric: aggregate, column: column,
             groupedBy: grouped, text: String(display.prefix(2300)), number: value, note: note)
+        result.rankedRows = rankedRows
         if aggregate != nil, count == nil, !ranking || grouped != nil && sorted, !reportLead, let masks,
             Set(selection)
                 == Set(table.data.indices.filter { index in masks.allSatisfy { $0.rows.contains(index) } })

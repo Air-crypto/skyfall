@@ -131,6 +131,7 @@ final class DuringRead: Model {
     var interpretation: String?
     var labelScores: [Double] = []
     var scoreQuestions: [String] = []
+    var controlVote: [Double]?
     var onScore: (() -> Void)?
     var calls = 0
     func ensureReady() throws -> Double { 0 }
@@ -140,6 +141,7 @@ final class DuringRead: Model {
     }
     func ground(image: URL, target: String) throws -> GroundPoint { throw SkyfallError("not used") }
     func judge(instructions: String, question: String, answers: [String]) throws -> [Double] {
+        if answers == ["match", "miss", "none"], let controlVote { return controlVote }
         guard answers == SpokenIntent.allCases.map(\.rawValue) else { throw SkyfallError("not used") }
         precondition(SpokenIntent.prefix == "<|turn>system\n" + instructions + "<turn|>\n<|turn>user\n")
         scoreQuestions.append(question)
@@ -308,6 +310,137 @@ final class OwnerTimes: @unchecked Sendable {
             checks += 1
             fflush(stdout)
         }
+        do {
+            var vote = SpokenEndpoint()
+            let words = "Open Calendar."
+            vote.observe(words, end: 16000)
+            check(!vote.stablePreview(words, end: 16000, at: 16160), "single partial cannot switch")
+            vote.observe(words, end: 16000)
+            check(!vote.stablePreview(words, end: 16000, at: 16160), "duplicate audio cannot switch")
+            vote.observe(words, end: 16800)
+            check(vote.stablePreview(words, end: 16800, at: 16960), "fresh agreement can preview")
+            check(!vote.stablePreview(words, end: 16800, at: 19000), "stale agreement")
+            check(!vote.stablePreview("Open Notes.", end: 16800, at: 16960), "changed words")
+            vote.observe("Open Calendar if", end: 17600)
+            check(!vote.stablePreview(words, end: 16800, at: 17600), "continuation revokes agreement")
+            let preview = ReversibleFocus.candidate("Open Preview.")
+            check(preview.map { !ReversibleFocus.permitsContinuousPreview("Go to the preview.", app: $0) } == true,
+                "a partial navigation direction is not an app verb")
+            check(preview.map { !ReversibleFocus.permitsContinuousPreview("Open the preview.", app: $0) } == true,
+                "an article can introduce a different object")
+            check(preview.map { !ReversibleFocus.permitsContinuousPreview("Open Calendar.", app: $0) } == true,
+                "the independent app name has to match")
+            check(preview.map { !ReversibleFocus.permitsContinuousPreview("Chris, open Preview.", app: $0) } == true,
+                "an addressed request must not preview")
+            check(SwitchRepair.replacement("Wait, Chris, make that Notes.", after: .app("com.apple.iCal"),
+                followUp: true) == nil, "preserve the named addressee of a correction")
+            let old = SwitchRepair.Target.app("com.apple.iCal")
+            for correction in ["actually open Notes instead", "no, I meant Notes", "wait, make that Notes"] {
+                let words = "Open Calendar, " + correction + "."
+                let inline = SwitchRepair.replacement(words, after: old)
+                let later = SwitchRepair.replacement(correction, after: old, followUp: true)
+                check(inline.flatMap(ReversibleFocus.candidate)?.bundleId == "com.apple.Notes", "inline repair", words)
+                check(later.flatMap(ReversibleFocus.candidate)?.bundleId == "com.apple.Notes", "follow-up repair", words)
+            }
+            check(SwitchRepair.replacement("Open Notes, actually open Calculator instead.", after: old) == nil,
+                "do not replace an unrelated receipt")
+            check(SwitchRepair.replacement("Actually, I meant Notes.", followUp: true) == nil,
+                "no implied app without a receipt")
+            for words in ["Never mind", "Chris, open Notes instead", "Sorry, I meant send Notes",
+                "Actually, Calendar instead", "No, open Notes and Safari", "I meant the new tab",
+                "Actually, open Notes if I ask", "Wait, Notes", "I meant Notes tomorrow",
+                "Search for actually open Notes", "No, type open Notes", "Actually, open Notes later"] {
+                check(SwitchRepair.replacement(words, after: old, followUp: true) == nil,
+                    "not an app repair", words)
+            }
+            let tab = SwitchRepair.Target.tab(.next)
+            check(SwitchRepair.replacement("Go to the next tab, actually the previous tab instead.", after: tab)
+                == "Go to the previous tab.", "opposite tab from the original selection")
+            check(SwitchRepair.replacement("No, I meant the previous tab.", after: tab, followUp: true)
+                == "Go to the previous tab.", "tab follow-up")
+            for words in ["No, open a new tab", "Actually, close this tab", "I meant the next tab",
+                "Actually, open Notes instead", "I meant the previous tab and search for birds"] {
+                check(SwitchRepair.replacement(words, after: tab, followUp: true) == nil,
+                    "not an adjacent tab correction", words)
+            }
+        }
+        do {
+            let suite = "local.skyfall.speaker-test." + UUID().uuidString
+            let prefs = UserDefaults(suiteName: suite)!
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+            let bytes = Data("Test enrollment sentinel".utf8)
+            try bytes.write(to: url, options: .withoutOverwriting)
+            defer {
+                prefs.removePersistentDomain(forName: suite)
+                try? FileManager.default.removeItem(at: url)
+            }
+            let gate = OwnerVoice(file: url, preferences: prefs)
+            let audio = [Float](repeating: 0.04, count: 12800)
+            check(gate.verifiesSpeaker, "matching is the default")
+            gate.prepare(nil)
+            check(gate.mode == .locked, "missing verifier stays locked")
+            gate.unload()
+            check(gate.setSpeakerVerification(false), "paused opt-out")
+            let live = OwnerVoice(file: url, preferences: prefs)
+            check(!live.verifiesSpeaker, "opt-out survives relaunch")
+            live.prepare(nil)
+            let ticket = live.revision
+            check(live.mode == .active && live.ready && !live.canLearn, "no verifier or learning")
+            check(!live.setSpeakerVerification(true), "cannot change identity policy mid-request")
+            check(await live.authorize(audio, at: ticket), "any speaker can submit audible speech")
+            check(await live.authorize(audio, at: ticket, progress: true), "allow local preparation")
+            check(!(await live.authorize([], at: ticket)), "empty audio is still rejected")
+            check(!(await live.authorize([Float](repeating: 0, count: 12800), at: ticket)), "silence is rejected")
+            check(!(await live.authorize(audio, at: ticket - 1)), "reject stale speech")
+            live.test()
+            live.improve()
+            check(live.mode == .active && live.missedVoice == nil, "profile actions remain inactive")
+            live.unload()
+            check(!(await live.authorize(audio, at: live.revision)), "paused gate stays locked")
+            check(live.setSpeakerVerification(true), "can restore matching")
+            let restored = OwnerVoice(file: url, preferences: prefs)
+            restored.prepare(nil)
+            check(restored.verifiesSpeaker && restored.mode == .locked, "restored matching fails closed")
+            check(try Data(contentsOf: url) == bytes, "speaker settings preserve enrollment")
+        }
+        // Follow a whole plan through the real handler and captured input.
+        // A generic AX notification without changed controls isn't progress.
+        for condition in ["ok", "no change", "duplicate", "switched", "disabled", "no final change"] {
+            let demo = Rig()
+            demo.app = "Planning Desk"
+            demo.bundle = "local.skyfall.test.desk"
+            let model = DuringRead()
+            model.controlVote = [1, 0, 0]
+            demo.driver.modelOverride = model
+            let first = Rig.el("AXButton", "Team schedule", "full")
+            let next = Rig.el("AXButton", "Early shift", "early")
+            let decoy = Rig.el("AXButton", "Overview", "home")
+            demo.screen.setElements([first, decoy])
+            demo.driver.liveEventPostedHook = { [weak demo] action, _, _ in
+                guard let demo else { return }
+                guard case .click(let item, _, _) = action else { demo.sent.append("unexpected"); return }
+                demo.sent.append(item.label)
+                if demo.sent.count == 1 {
+                    var upcoming = [next, decoy]
+                    switch condition {
+                    case "no change": upcoming = [first, decoy]
+                    case "duplicate": upcoming.append(Rig.el("AXButton", next.label, "other"))
+                    case "switched": demo.pid += 1
+                    case "disabled": upcoming[0].enabled = false
+                    default: break
+                    }
+                    demo.screen.setElements(upcoming)
+                } else if condition != "no final change" { demo.screen.setElements([decoy]) }
+                demo.screen.ack()
+            }
+            let result = await demo.run("Could you open team schedule and then choose early shift?",
+                ownerAt: condition == "ok" ? .now : nil)
+            let two = condition == "ok" || condition == "no final change"
+            check(demo.sent == (two ? [first.label, next.label] : [first.label]) && demo.opened.isEmpty
+                && demo.poster.events.filter { $0.hasPrefix("mouseDown") }.count == (two ? 2 : 1),
+                "control path outputs " + condition, result)
+            check(result.hasPrefix("completed") == (condition == "ok"), "control path outcome " + condition, result)
+        }
         // The intent classifier alone cannot tell us whether a request actually
         // reached the app launcher. Exercise both entry points with a fake opener.
         for (text, spoken) in [
@@ -392,6 +525,16 @@ final class OwnerTimes: @unchecked Sendable {
         }
         do {
             let text = "Could you get Calendar up for me?"
+            // A literal installed target now resolves without inference.
+            // Keep the scoring path covered with an indirect request.
+            let direct = Rig(), resolver = DuringRead()
+            direct.note("Open Maps instead")
+            direct.driver.modelOverride = resolver
+            let opened = await direct.run(text, ownerAt: .now)
+            check(direct.opened == ["Calendar"] && resolver.scoreQuestions.isEmpty
+                && resolver.calls == 0 && direct.poster.events.isEmpty,
+                "an explicit application state needs no model call", opened)
+            let indirect = "Could you put Calendar in the foreground for me?"
             for scores in [[0.97, 0.01, 0.01, 0.005, 0.005], [0.01, 0.97, 0.01, 0.005, 0.005],
                 [0.45, 0.45, 0.04, 0.03, 0.03], []] {
                 let natural = Rig(), model = DuringRead()
@@ -399,8 +542,9 @@ final class OwnerTimes: @unchecked Sendable {
                 model.labelScores = scores
                 model.interpretation = "APP|Calendar"
                 natural.driver.modelOverride = model
-                let response = await natural.run(text, ownerAt: .now)
-                check(natural.opened == ["Calendar"] && model.scoreQuestions == [SpokenIntent.question(text)]
+                let response = await natural.run(indirect, ownerAt: .now)
+                let question = SpokenIntent.question("Could you put calendar (desktop application) in the foreground for me?")
+                check(natural.opened == ["Calendar"] && model.scoreQuestions == [question]
                     && model.calls == (scores.first == 0.97 ? 0 : 1) && natural.poster.events.isEmpty,
                     "score a literal target, fall back on uncertainty", response)
             }
@@ -410,7 +554,15 @@ final class OwnerTimes: @unchecked Sendable {
             model.labelScores = [0.97, 0.01, 0.01, 0.005, 0.005]
             let response = await ambiguous.run(text, ownerAt: .now)
             check(ambiguous.opened.isEmpty && ambiguous.poster.events.isEmpty,
-                "a score cannot override a Finder conflict", response)
+                "a literal launch cannot override a Finder conflict", response)
+            let conflict = Rig(), classifier = DuringRead()
+            conflict.folder(["Calendar.txt"])
+            conflict.driver.modelOverride = classifier
+            classifier.interpretation = "APP|Calendar"
+            classifier.labelScores = model.labelScores
+            let proposed = await conflict.run(indirect, ownerAt: .now)
+            check(conflict.opened.isEmpty && conflict.poster.events.isEmpty,
+                "a score cannot override a Finder conflict", proposed)
             var cancelled = false
             model.onScore = { cancelled = true }
             model.calls = 0

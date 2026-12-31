@@ -160,11 +160,20 @@ public struct RecognizedSpeech: Sendable {
 }
 
 public final class SherpaRecognizer {
+    // A verified endpoint may arrive while a progress result is still
+    // being checked. Serialize the native recognizer itself without
+    // blocking the other speaker and language checks on that result.
+    private let decoding = NSLock()
+    // Progress and final decoding can overlap. These two recognizers
+    // share the library, but no audio, scratch space or decoder state.
+    private let previewLock = NSLock()
+    private var metal: ParakeetMetal?
     public let library: SherpaLibrary
     public let model: SherpaModel
     let handle: OpaquePointer
 
-    public init(library: SherpaLibrary, model: SherpaModel, paths: SherpaModelPaths, threads: Int32 = 4) throws {
+    public init(library: SherpaLibrary, model: SherpaModel, paths: SherpaModelPaths, threads: Int32 = 4,
+        accelerateProgress: Bool = false) throws {
         self.library = library
         self.model = model
         var config = SherpaOnnxOfflineRecognizerConfig()
@@ -234,12 +243,24 @@ public final class SherpaRecognizer {
             throw SkyfallVoiceError("SherpaOnnxCreateOfflineRecognizer failed for \(model.rawValue)")
         }
         self.handle = handle
+        if accelerateProgress, model == .parakeet, paths.tokens == nil {
+            metal = try? ParakeetMetal(directory: paths.directory, library: library)
+        }
     }
 
     deinit { library.destroyOfflineRecognizer(handle) }
 
     /// 500 ms at 16 kHz.
     static let edgeSilenceSamples = 8000
+
+    /// Estimate where a progress token may land after Parakeet's final
+    /// padding is applied. The timestamps use 80 ms frames. This is only
+    /// a scheduling hint for CPU work, never an accepted token boundary.
+    public static func likelyFinalTimestamp(_ sample: Int) -> Int? {
+        guard (0...320000).contains(sample) else { return nil }
+        let frame = (sample + edgeSilenceSamples + 640) / 1280
+        return max(0, Int(Float(frame) * 0.08 * 16000) - edgeSilenceSamples)
+    }
 
     /// Decode one utterance (mono float samples at 16 kHz).
     public func transcribe(_ samples: [Float]) throws -> String {
@@ -248,17 +269,50 @@ public final class SherpaRecognizer {
 
     /// These snapshots have to agree before use. Preserve full padding on
     /// the final recognition and any preview eligible to become the final.
+    private static let progressSilenceSamples = 1600
+
+    private func preview(_ samples: [Float]) throws -> RecognizedSpeech {
+        let result: RecognizedSpeech? = previewLock.withLock {
+            do {
+                return try metal?.recognize(samples, silence: Self.progressSilenceSamples)
+            } catch {
+                // A failed command buffer or decoder invalidates the
+                // preview lane. Retry the same audio on the CPU.
+                metal = nil
+                return nil
+            }
+        }
+        if let result { return result }
+        return try decode(samples, edgeSamples: Self.progressSilenceSamples, timed: true)
+    }
+
     public func transcribeProgress(_ samples: [Float]) throws -> String {
-        try decode(samples, edgeSamples: 3200, timed: false).text
+        try preview(samples).text
+    }
+
+    /// Full padding makes this a useful hint for local speaker checks and
+    /// plan preparation. The authoritative transcript still comes from
+    /// timedTranscript(progress: false). Skip a busy or unavailable GPU.
+    public func projection(_ samples: [Float]) -> RecognizedSpeech? {
+        guard previewLock.try() else { return nil }
+        defer { previewLock.unlock() }
+        return try? metal?.recognize(samples, silence: Self.edgeSilenceSamples)
+    }
+
+    public func projectedTimings(_ samples: [Float]) -> [RecognizedSpeech.Token]? {
+        projection(samples)?.tokens
     }
 
     public func timedTranscript(_ samples: [Float], progress: Bool) throws -> RecognizedSpeech {
-        try decode(samples, edgeSamples: progress ? 3200 : Self.edgeSilenceSamples, timed: true)
+        if progress { return try preview(samples) }
+        return try decode(samples, edgeSamples: Self.edgeSilenceSamples, timed: true)
     }
 
     private func decode(_ samples: [Float], edgeSamples: Int, timed: Bool) throws -> RecognizedSpeech {
         let empty = RecognizedSpeech(text: "", tokens: [])
         guard !samples.isEmpty else { return empty }
+        decoding.lock()
+        defer { decoding.unlock() }
         // Parakeet mishears or drops words at the very edge of the audio, and
         // now and then writes English in another alphabet: give it silence on
         // both sides (with the longer lead-in, on real commands: 17.8 % ->

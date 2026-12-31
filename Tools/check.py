@@ -9,11 +9,14 @@ from build import BUILD, FRAMEWORKS, ROOT, SRC, build, flags, link, modules
 from fetch import speaker_assets
 
 STANDARD = [
+    "AcousticCheck",
     "MathCheck",
     "ReadingCheck",
     "TransferCheck",
     "QuantityCheck",
     "GuardCheck",
+    "VisualCheck",
+    "PointGeometryCheck",
     "SessionCheck",
     "IntentCheck",
     "MemoryCheck",
@@ -25,6 +28,8 @@ STANDARD = [
     "PageCheck",
     "ReferenceCheck",
     "BrowserDataCheck",
+    "BrowserPlanCheck",
+    "ControlPathCheck",
     "RefinementCheck",
     "CarryCheck",
     "NamedScheduleCheck",
@@ -44,19 +49,26 @@ OPTIONAL = [
     "DirectIntentCheck",
     "PassageCheck",
     "VoiceWorkflowCheck",
+    "VoiceTimingCheck",
     "AgingCheck",
 ]
 
 
 def run(name, arguments):
     print(f"→ {name}", flush=True)
+    if name == "VisualCheck":
+        (BUILD / "visual-cities.tsv").write_bytes((ROOT / "config/visual-cities.tsv").read_bytes())
     session = SRC / "SkyfallSession"
     source = ROOT / "Tests" / f"{name}.swift"
     exe = BUILD / name
     options = [*flags(), "-parse-as-library"]
     files = [source]
     links = []
-    if name in ("MathCheck", "WorkerCheck"):
+    if name == "PointGeometryCheck":
+        files.append(SRC / "SkyfallApp/ParticleWire.swift")
+        visual = SRC / "SkyfallVisuals"
+        files.extend(sorted(p for p in visual.glob("Point*.swift") if p.name != "PointWorker.swift"))
+    elif name in ("MathCheck", "WorkerCheck"):
         files.append(session / "LocalMath.swift")
         if name == "WorkerCheck":
             files.append(session / "OfflineReader.swift")
@@ -68,7 +80,7 @@ def run(name, arguments):
     ):
         subprocess.run([*options, *files, *links, "-o", exe], check=True, timeout=360)
     env = {**os.environ, "SKYFALL_SHERPA_LIB": str(FRAMEWORKS / "libsherpa-onnx-c-api.dylib")}
-    if name in ("EnergyCheck", "IntentScoringCheck", "DirectIntentCheck"):
+    if name in ("EnergyCheck", "IntentScoringCheck", "DirectIntentCheck", "BrowserPlanCheck"):
         env.update(
             MallocSpaceEfficient="1",
             SKYFALL_LITERT_LIB=str(FRAMEWORKS / "liblitert-lm.dylib"),
@@ -86,6 +98,8 @@ if __name__ == "__main__":
     names = [config.check] if config.check else STANDARD
     if any(name in names for name in ("Test", "CheckProfile", "EnergyCheck")):
         speaker_assets(tests=True)
+    elif "VoiceTimingCheck" in names:
+        speaker_assets()
     for name in names:
         run(name, config.args)
     print(f"Passed {len(names)} test executables.")

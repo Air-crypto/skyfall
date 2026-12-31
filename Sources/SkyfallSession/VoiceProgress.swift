@@ -111,15 +111,32 @@ enum FocusBoundary {
     /// An unusually sharp, sustained drop of at least 40 dB. A single
     /// active 5 ms slice, a clipped sample or a weak signal disqualifies
     /// the shorter boundary. This never shortens a VAD segment.
-    private static func sharpDrop(_ samples: [Float]) -> Bool {
+    static func silentCalculation(_ samples: [Float], preparing: Bool = false, room: RoomTone? = nil) -> Bool {
+        // Verify the full tail during the quiet period. The first
+        // quiet slice alone can still be the end of a weak consonant.
+        guard quiet(samples, forReadout: !preparing) else { return false }
+        if sharpDrop(samples, count: preparing ? 400 : 1120) { return true }
+        guard let room else { return false }
+        return preparing ? room.returned(samples) : room.stableTail(samples, count: 1280)
+    }
+
+    /// Only a browser selection with a verified return path. A final
+    /// consonant still in progress is not an opportunity to jump tabs.
+    static func selectionPause(_ samples: [Float], room: RoomTone?) -> Bool {
+        guard samples.count == 12800, quiet(samples), !lingeringConsonant(samples) else { return false }
+        return sharpDrop(samples, count: 560) || room?.stableTail(samples, count: 960) == true
+    }
+
+    private static func sharpDrop(_ samples: [Float], count: Int = 320) -> Bool {
         guard samples.count == 12800 else { return false }
+        let start = 12800 - count
         return samples.withUnsafeBufferPointer { p in
             guard let first = p.baseAddress else { return false }
             var level: Float = 0
-            vDSP_measqv(first, 1, &level, 12480)
+            vDSP_measqv(first, 1, &level, vDSP_Length(start))
             guard level.isFinite, level > 0.00002, level < 1 else { return false }
             let limit = min(0.0000002, level * 0.0001)
-            for offset in stride(from: 12480, to: 12800, by: 80) {
+            for offset in stride(from: start, to: 12800, by: 80) {
                 var energy: Float = 0
                 vDSP_measqv(first + offset, 1, &energy, 80)
                 guard energy <= limit else { return false }
@@ -128,12 +145,133 @@ enum FocusBoundary {
         }
     }
 
-    /// Only a reversible, explicitly named application may use this
-    /// additional test. Do not infer a pause for a document, an answer,
-    /// a web request or a speaker check from ambient energy.
+    /// A final consonant can belong to the *next* word. When one
+    /// installed app name begins another (even across a space), wait
+    /// for the longer acoustic boundary. Match only distinct bundles.
+    static func prefixes(_ apps: [AppRef]) -> Set<String> {
+        let names = apps.map { ($0.bundleId, LocalText.folded($0.name).replacingOccurrences(of: " ", with: "")) }
+        let candidates = names.sorted { $0.1 < $1.1 }
+        var result = Set<String>()
+        for (index, name) in candidates.enumerated() where !name.1.isEmpty {
+            for other in candidates.dropFirst(index + 1) {
+                guard other.1.hasPrefix(name.1) else { break }
+                if other.0 != name.0, other.1 != name.1 {
+                    result.insert(name.0)
+                    break
+                }
+            }
+        }
+        return result
+    }
+    static let longerNames = prefixes(AppIndex.shared.apps)
+
+    /// A soft consonant in "Music folder" or "calendar preferences"
+    /// can pass a relative-volume test. Check that short intervals are
+    /// quiet across the band. Fall back to a longer boundary when the
+    /// microphone has a fluctuating noise floor.
+    static func lowTail(_ samples: [Float]) -> Bool {
+        guard samples.count == 12800 else { return false }
+        var energy: Float = 0
+        var change: Float = 0
+        var last = samples[12288]
+        for sample in samples.suffix(512) {
+            let difference = sample - last
+            energy += sample * sample
+            change += difference * difference
+            last = sample
+        }
+        return energy <= 512 * 0.000002 && change <= 512 * 0.000001
+    }
+
+    /// Relative quiet is unreliable after a loud vowel. A soft consonant
+    /// in a following word can be quieter than the vowel for the entire
+    /// 72 ms. Require a low tail or steady background across three frames,
+    /// checking high frequencies independently (for example, "folder").
+    static func stablePause(_ samples: [Float]) -> Bool {
+        guard quiet(samples, forReadout: true) else { return false }
+        if lowTail(samples) { return true }
+        var minLevel = Float.infinity, maxLevel: Float = 0
+        var minChange = Float.infinity, maxChange: Float = 0
+        var last = samples[11839]
+        for i in stride(from: 11840, to: 12800, by: 320) {
+            var level: Float = 0, change: Float = 0
+            for sample in samples[i..<(i + 320)] {
+                let delta = sample - last
+                level += sample * sample
+                change += delta * delta
+                last = sample
+            }
+            minLevel = min(minLevel, level)
+            maxLevel = max(maxLevel, level)
+            minChange = min(minChange, change)
+            maxChange = max(maxChange, change)
+        }
+        return maxLevel <= 2.25 * minLevel && maxChange <= 2.25 * minChange
+    }
+
+    /// Frication can be very steady or fade slowly (e.g. "… folder").
+    /// Distinguish it from room sound by checking for sustained high
+    /// frequencies over multiple frames. A true return to the measured
+    /// floor or 20 ms of near silence also ends the consonant.
+    static func lingeringConsonant(_ samples: [Float]) -> Bool {
+        guard samples.count == 12800 else { return true }
+        // A weak new onset can also follow a real drop. The mean
+        // over the last 32 ms still looks silent then. Compare short
+        // overlapping windows to the preceding 10 ms instead.
+        var base: Float = 0
+        for x in samples[12480..<12640] { base += x * x }
+        let ceiling = max(80 * Float(0.00000005), 4 * base)
+        for offset in stride(from: 12640, through: 12720, by: 40) {
+            var energy: Float = 0
+            for x in samples[offset..<(offset + 80)] { energy += x * x }
+            if energy > ceiling { return true }
+        }
+        var noisyFrames = 0
+        for start in stride(from: 11840, to: 12800, by: 320) {
+            var energy: Float = 0, change: Float = 0
+            var last = samples[start]
+            for x in samples[start..<(start + 320)] {
+                let step = x - last
+                energy += x * x
+                change += step * step
+                last = x
+            }
+            if energy < 320 * 0.000000012 {
+                if start == 12480 { return false }
+            } else if change >= 0.85 * energy { noisyFrames += 1 }
+        }
+        return noisyFrames >= 2
+    }
+
+    /// An exact app name is just as likely as a document role to be
+    /// followed by a person's name. Keep the short preview for an
+    /// imperative or for an explicit request to Skyfall.
+    static func awaitingAddressee(_ words: String) -> Bool {
+        words.utf8.count < 185 && LocalText.has(
+            #"^(?:(?:um+|uh+|ok(?:ay)?|hey|please|so|and|now|well|oh|all right|alright)[,.! ]+){0,4}(?:(?:can|could|would|will) you|do you mind)\b"#,
+            words)
+    }
+
+    static func listenerPause(_ samples: [Float], words: String) -> Bool {
+        guard samples.count == 12800 else { return false }
+        if !awaitingAddressee(words) { return true }
+        for start in stride(from: 8640, to: 12800, by: 160) {
+            guard samples[start..<(start + 160)].reduce(Float(0), { $0 + $1 * $1 }) <= 0.00032 else { return false }
+        }
+        return true
+    }
+
+    /// Only a reversible, explicitly named application may use the
+    /// extra room and short-pause tests.
     static func switchPause(_ samples: [Float], room: RoomTone?, words: String, target: String) -> Bool {
-        if quiet(samples) { return true }
-        guard sharpDrop(samples) || room?.returned(samples) == true, NamedWindow.preview(words) == nil,
+        guard listenerPause(samples, words: words) else { return false }
+        if stablePause(samples) {
+            return !lingeringConsonant(samples) || room?.returned(samples) == true
+        }
+        if longerNames.contains(target) { return false }
+        if quiet(samples), lowTail(samples), !lingeringConsonant(samples) { return true }
+        guard (sharpDrop(samples) && !lingeringConsonant(samples)) || room?.returned(samples) == true,
+            NamedWindow.preview(words) == nil,
             WindowRole.request(words) == nil,
             PersonalIntent.independentApp(NaturalRequest.normalize(words))?.bundleId == target
         else { return false }
@@ -149,7 +287,8 @@ struct SpeechOnset {
     let input: SpeechSegment
     let prefixCount: Int
     let releaseCount: Int
-    static let lookback = 2560 // 160 ms at 16 kHz
+    private static let ordinaryLookback = 2560 // 160 ms at 16 kHz
+    static let lookback = 4480 // up to 280 ms for a sustained fricative
     static let releaseLength = 896 // 56 ms at 16 kHz
 
     init(_ segment: SpeechSegment, recover: Bool = true, release: [Float]? = nil) {
@@ -161,13 +300,15 @@ struct SpeechOnset {
             // room level and require a rise above it. Don't cross a separate
             // pause or a previous VAD segment.
             let frame = 160
-            let floorIndex = max(0, lead - min(Self.lookback, max(0, segment.start)))
+            let available = min(lead, max(0, segment.start), 320000 - count)
+            let floorIndex = lead - min(Self.ordinaryLookback, available)
             let samples = segment.samples
             func power(_ range: Range<Int>) -> Float {
                 samples[range].reduce(Float(0)) { $0 + $1 * $1 } / Float(max(1, range.count))
             }
             let baseline = power(max(0, floorIndex - 3200)..<floorIndex)
-            let threshold = max(0.000002, 3 * baseline, 0.003 * power(lead..<(lead + min(count, 4000))))
+            let speechGate = 0.003 * power(lead..<(lead + min(count, 4000)))
+            let threshold = max(0.000002, 3 * baseline, speechGate)
             var gap = 0
             for end in stride(from: lead, to: floorIndex, by: -frame) {
                 let start = max(floorIndex, end - frame)
@@ -177,8 +318,19 @@ struct SpeechOnset {
                 } else {
                     gap += 1
                     if gap >= 4 {
-                        from = Self.beforeClosure(samples, boundary: from, floor: floorIndex,
+                        let boundary = from
+                        from = Self.beforeClosure(samples, boundary: boundary, floor: floorIndex,
                             baseline: baseline, threshold: threshold)
+                        // A long initial /s/ can contaminate the room estimate
+                        // itself. Only cross the usual boundary when the same
+                        // unvoiced run spans it and has an earlier noise floor.
+                        let extended = lead - min(Self.lookback, available)
+                        if lead - boundary <= 4 * frame, extended < floorIndex, extended >= 4 * frame {
+                            let room = power(max(0, extended - 3200)..<extended)
+                            let earlier = Self.beforeClosure(samples, boundary: boundary, floor: extended,
+                                baseline: room, threshold: speechGate, minimumFrames: 7)
+                            if earlier < floorIndex { from = earlier }
+                        }
                         break
                     }
                 }
@@ -211,26 +363,69 @@ struct SpeechOnset {
         input = result
     }
 
+    private static func level(_ samples: ArraySlice<Float>) -> Float {
+        samples.withUnsafeBufferPointer { p in
+            var mean: Float = 0
+            vDSP_measqv(p.baseAddress!, 1, &mean, vDSP_Length(p.count))
+            return mean
+        }
+    }
+
+    /// A detector nomination can arrive before all 64 ms of release
+    /// audio. Spend that part of the existing pause waiting for the
+    /// sound only if it could change the input to the recognizer.
+    static func awaitingRelease(_ input: SpeechSegment, at position: Int, prefix: [Float]? = nil) -> Bool {
+        guard input.end >= 0, position >= input.end, position - input.end < 1024,
+            input.start >= 0, (11200...96000).contains(input.end - input.start),
+            let (closure, _) = stopLevel(input.samples)
+        else { return false }
+        // The first 8 ms have to clear at least the weaker release
+        // threshold. Do not delay every ordinary quiet ending for a
+        // sound that can no longer qualify.
+        if let prefix, prefix.count >= 128 {
+            return level(prefix.prefix(128)) >= 2 * max(closure, 0.000000005)
+        }
+        return true
+    }
+
+    private static func stopLevel(_ original: [Float]) -> (Float, Float)? {
+        guard original.count >= 11200 else { return nil }
+        let closure = level(original.suffix(256))
+        let earlier = level(original.suffix(2560).prefix(1792))
+        guard closure.isFinite, earlier.isFinite, earlier > 0.000004,
+            closure < min(0.000008, earlier * 0.09) else { return nil }
+        return (closure, earlier)
+    }
+
     /// A stop consonant may have a short closure followed by a weak
     /// release just past the VAD cut. Require the burst at the boundary,
     /// followed by quiet. A click, steady noise, resumed speech or silence
     /// alone cannot extend a turn. Both waveforms need owner verification.
     static func clippedEnding(original: [Float], tail: [Float]) -> Bool {
-        guard original.count >= 11200, tail.count == 1024 else { return false }
-        func level(_ samples: ArraySlice<Float>) -> Float {
-            samples.withUnsafeBufferPointer { p in
-                var mean: Float = 0
-                vDSP_measqv(p.baseAddress!, 1, &mean, vDSP_Length(p.count))
-                return mean
-            }
-        }
-        let closure = level(original.suffix(256))
-        let earlier = level(original.suffix(2560).prefix(1792))
-        guard closure.isFinite, earlier.isFinite, earlier > 0.000004,
-            closure < min(0.000008, earlier * 0.09) else { return false }
+        guard tail.count == 1024, let (closure, earlier) = stopLevel(original) else { return false }
         let threshold = max(0.000004, closure * 4)
         let first = level(tail[0..<128]), second = level(tail[128..<256])
-        guard first >= threshold, second >= threshold, max(first, second) <= earlier * 1.5 else { return false }
+        let burst = first >= threshold && second >= threshold && max(first, second) <= earlier * 1.5
+        if !burst {
+            // A faint release can build gradually out of the closure.
+            // Compare it to *local* quiet. Require signal immediately,
+            // sustained growth over several frames and an actual return
+            // to quiet. Do not append a later onset, a pop or room tone.
+            let floor = max(closure, 0.000000005)
+            guard first >= floor * 2, second >= floor * 4 else { return false }
+            let third = level(tail[256..<384]), fourth = level(tail[384..<512])
+            let fifth = level(tail[512..<640])
+            let peak = max(third, fourth, fifth)
+            guard peak >= max(0.0000005, floor * 16), peak < threshold,
+                max(first, second) <= peak * 0.65, peak < earlier * 0.1,
+                min(third, fourth, fifth) >= max(peak * 0.05, floor * 4),
+                fourth >= second, fifth >= third,
+                tail[0..<640].allSatisfy({ $0 * $0 < 24 * peak })
+            else { return false }
+            for i in stride(from: 640, to: 1024, by: 128) {
+                guard level(tail[i..<(i + 128)]) <= min(peak * 0.1, floor * 2) else { return false }
+            }
+        }
         for i in stride(from: 640, to: 1024, by: 128) {
             guard level(tail[i..<(i + 128)]) <= min(0.000002, threshold * 0.18) else { return false }
         }
@@ -239,10 +434,10 @@ struct SpeechOnset {
 
     // An unvoiced consonant before a stop can be separated from the
     // vowel by a short closure. Require sustained high-frequency energy
-    // above the local noise floor within the original lookback. The
+    // above the local noise floor within the allowed lookback. The
     // original and the expanded waveform both require a speaker match.
     private static func beforeClosure(_ samples: [Float], boundary: Int, floor: Int,
-        baseline: Float, threshold: Float) -> Int {
+        baseline: Float, threshold: Float, minimumFrames: Int = 3) -> Int {
         let frame = 160
         let gate = max(0.000004, 5 * baseline, 0.35 * threshold)
         var found = 0
@@ -260,19 +455,63 @@ struct SpeechOnset {
                 earliest = start
             } else if found > 0 || boundary - end >= frame * 5 { break }
         }
-        return found >= 3 ? earliest : boundary
+        return found >= minimumFrames ? earliest : boundary
     }
 }
 
 /// One span, one profile revision, one exact waveform. An ASR cache hit
 /// never substitutes for the final speaker check.
 struct PreparedTranscript {
+    /// An endpoint decode can overtake a progress snapshot while that
+    /// snapshot is queued behind another speaker check. Skip the older
+    /// recognition only when the newer recording contains every audible
+    /// sample of it. A revised start, a non-silent interruption or a
+    /// single changed sample in the shared interval keeps both readings.
+    static func covers(_ earlier: [Float], start: Int, end: Int, with newer: SpeechSegment) -> Bool {
+        guard start >= 0, end >= start, end - start == earlier.count,
+            newer.start >= 0, newer.end >= newer.start, newer.end - newer.start == newer.samples.count,
+            (-640...3840).contains(newer.end - end), abs(newer.start - start) <= 4000 else { return false }
+        let left = max(start, newer.start)
+        let right = min(end, newer.end)
+        guard right - left >= 11200 else { return false }
+        let range = (left-start)..<(right-start)
+        guard earlier[..<range.lowerBound].allSatisfy({ abs($0) < 0.001 }),
+            earlier[range.upperBound...].allSatisfy({ abs($0) < 0.001 }) else { return false }
+        return earlier[range].withUnsafeBytes { a in
+            newer.samples[(left-newer.start)..<(right-newer.start)].withUnsafeBytes { b in
+                a.elementsEqual(b)
+            }
+        }
+    }
+
     let sample: SpeechSegment
     let revision: Int
     let text: String
     let elapsed: Double
     var intent: SpokenIntent?
+    var scoredSiteReading: String?
     var tokens: [RecognizedSpeech.Token] = []
+    var sections: OwnerVoice.PendingSections?
+    var address: OwnerVoice.PendingSections?
+
+    /// Recheck the audio for a standalone switch against the longer
+    /// progress recording. Require the entire approved clip and a single
+    /// speaker boundary near its end. The question needs its own audio.
+    func precedesReading(_ speech: [Float], start: Int, boundary: Int, revision: Int) -> Bool {
+        guard self.revision == revision, start >= 0, sample.start >= start,
+            sample.end >= sample.start, sample.end - sample.start == sample.samples.count,
+            sample.samples.count >= 11200, sample.end - start <= speech.count,
+            boundary >= 11200, boundary <= speech.count - 12800,
+            (-2560...5120).contains(boundary - (sample.end - start)),
+            !tokens.isEmpty, SpokenSections.boundaries(tokens, audio: sample.samples).uninterrupted
+        else { return false }
+        return Self.covers(Array(speech.prefix(sample.end - start)), start: start, end: sample.end, with: sample)
+    }
+
+    static func sameRecording(_ a: SpeechSegment, _ b: SpeechSegment) -> Bool {
+        a.start >= 0 && a.start == b.start && a.end == b.end && a.end >= a.start
+            && a.end - a.start == a.samples.count && identical(a.samples, b.samples)
+    }
 
     static func identical(_ a: [Float], _ b: [Float]) -> Bool {
         guard a.count == b.count else { return false }
@@ -312,7 +551,7 @@ struct PreparedTranscript {
             sample.end - sample.start == sample.samples.count, !tokens.isEmpty,
             followedBySilence(progress, revision: revision),
             Self.identical(sample.samples, Array(progress.samples.prefix(sample.samples.count))),
-            SpokenSections.marks(tokens).isEmpty, NamedWindow.preview(text) == nil,
+            SpokenSections.boundaries(tokens, audio: sample.samples).uninterrupted, NamedWindow.preview(text) == nil,
             WindowRole.request(text) == nil, let app = ReversibleFocus.candidate(text),
             app.bundleId == previous else { return nil }
         return app

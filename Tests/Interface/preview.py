@@ -22,6 +22,7 @@ def main():
     exe = app / "MacOS/OrbPreview"
     for folder in (resources, exe.parent):
         folder.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(HERE.parents[1] / "config/visual-cities.tsv", resources / "visual-cities.tsv")
     for component in ["L10n", "Onboarding"]:
         bundle = f"skyfall_Skyfall{component}.bundle"
         shutil.copytree(RUNTIME / "Resources" / bundle, resources / bundle, dirs_exist_ok=True)

@@ -83,10 +83,8 @@ public func standardFocusWindow(pid: pid_t, single: Bool) -> AXRef? {
     return AXRef(window)
 }
 
-/// Read the focused UI element of `pid`, or of the frontmost app.
-public func focusedField(pid: pid_t? = nil) -> FocusedField? {
-    focusedFieldLock.lock()
-    defer { focusedFieldLock.unlock() }
+/// Callers hold focusedFieldLock. Read focus anew for every check.
+private func currentFocus(pid: pid_t?) -> AXUIElement? {
     guard AXIsProcessTrusted() else { return nil }
     let app: AXUIElement
     if let pid {
@@ -100,9 +98,19 @@ public func focusedField(pid: pid_t? = nil) -> FocusedField? {
     guard AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
         let focused, CFGetTypeID(focused) == AXUIElementGetTypeID()
     else { return nil }
-    let element = unsafeDowncast(focused, to: AXUIElement.self)
-    let role = axString(element, kAXRoleAttribute as String) ?? ""
-    let subrole = axString(element, kAXSubroleAttribute as String)
+    return unsafeDowncast(focused, to: AXUIElement.self)
+}
+
+private func focusRoles(_ element: AXUIElement) -> (role: String, subrole: String?) {
+    (axString(element, kAXRoleAttribute as String) ?? "", axString(element, kAXSubroleAttribute as String))
+}
+
+/// Read the focused UI element of `pid`, or of the frontmost app.
+public func focusedField(pid: pid_t? = nil) -> FocusedField? {
+    focusedFieldLock.lock()
+    defer { focusedFieldLock.unlock() }
+    guard let element = currentFocus(pid: pid) else { return nil }
+    let (role, subrole) = focusRoles(element)
     let label = axString(element, kAXTitleAttribute as String)
         ?? axString(element, kAXDescriptionAttribute as String)
         ?? axString(element, kAXPlaceholderValueAttribute as String)
@@ -139,9 +147,15 @@ private func isInPage(_ element: AXUIElement) -> Bool {
     return false
 }
 
-/// True when the current focus is a password field.
+/// Look up the same role and subrole as a full inspection. Speech
+/// redaction and password guards never need the control's label or
+/// its ancestry. In a browser those can take dozens of AX round trips.
 public func focusedFieldIsSecure(pid: pid_t? = nil) -> Bool {
-    focusedField(pid: pid)?.secure == true
+    focusedFieldLock.lock()
+    defer { focusedFieldLock.unlock() }
+    guard let element = currentFocus(pid: pid) else { return false }
+    let (role, subrole) = focusRoles(element)
+    return isSecureField(role: role, subrole: subrole)
 }
 
 /// Replace a transcript with the redaction when it was spoken into a password

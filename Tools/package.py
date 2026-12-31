@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 
 import sparkle
+from visual_worker import build_worker
 from build import build
 from build_reader import LIBS, LICENSES, READER, build_reader
 from build_reader import verify as verify_reader
@@ -21,8 +22,10 @@ IDENTIFIER = "local.skyfall.personal.v2"
 APP = BUILD / "Skyfall.app"
 
 
-VERSION = "0.4.3"
-BUILD_NUMBER = 104
+VERSION = "0.4.4"
+# Intermediate local builds share the public update channel. Use a higher
+# build number for the next release so they can receive it as well.
+BUILD_NUMBER = 105
 
 
 def metadata():
@@ -92,6 +95,7 @@ def package(reader, identity, release=False):
         for name, checksum in manifest().items():
             verify_file(contents / name, checksum)
         resources = contents / "Resources"
+        shutil.copyfile(ROOT / "config/visual-cities.tsv", resources / "visual-cities.tsv")
         info = metadata()
         if release:
             # Onboarding installs the speaker model alongside Parakeet. No
@@ -116,6 +120,7 @@ def package(reader, identity, release=False):
             shutil.copyfile(ROOT / "licenses/Reader-model.txt", resources / "Reader-model.txt")
         (contents / "Info.plist").write_bytes(plistlib.dumps(info))
         (contents / "PkgInfo").write_bytes(b"APPL????")
+        build_worker(contents, identity)
         sign(stage, identity)
         require(not APP.is_symlink(), "Unexpected destination link")
         if APP.exists():

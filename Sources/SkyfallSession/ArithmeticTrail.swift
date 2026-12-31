@@ -1,12 +1,37 @@
 import Foundation
 
 extension OrderedMath {
+    /// A headcount can be the subject of a conditional rather than the
+    /// object of "between". Keep it as a single operand. A statement
+    /// about sharing, an extra amount, a correction or a second headcount
+    /// is not an instruction to divide the previous answer.
+    static func perPerson(_ raw: String) -> String? {
+        guard raw.utf8.count <= 220, !raw.contains(where: \.isNewline),
+            let m = LocalText.match(
+                #"^(?:(?:and|so)[, ]+)?(?:if|when) ([\p{L}0-9 ]{1,38}) (?:of us|people|persons|friends|guests|attendees|participants|diners|members) (?:split|share|divide|shared|divided) (?:it|this|that|the (?:cost|bill|balance|total|amount))(?: equally| evenly)?[, ]+(?:what|how much)(?:['’]s| is| would| will) (?:that|it|this)(?: be| cost| come to)? (?:each|per person|a person|apiece|for each of us)[?!.]*$"#,
+                raw),
+            let value = ExactNumber.parse(LocalText.folded(m[1])), value >= 1, value <= 1_000_000,
+            Decimal(NSDecimalNumber(decimal: value).intValue) == value
+        else { return nil }
+        return "split that by " + ExactNumber.format(value)
+    }
+
     /// Normalize a request to share a known amount. A bare number of ways
     /// is a correction only if the last verified operation was division.
     static func shares(_ raw: String) -> String? {
+        if let share = perPerson(raw) { return share }
         let s = LocalText.folded(raw)
         let n: String
         let replace: Bool
+        // The condition and the question can occur in either order.
+        // Only invert a complete pair with one literal headcount. Pass
+        // the original numeric spelling to the same validator below.
+        if raw.utf8.count <= 240, !raw.contains(where: \.isNewline),
+            let pair = LocalText.match(
+                #"^(?:(?:and|so)[, ]+)?((?:if|when) (?:we|you) (?:split|share|divide|divided|shared) (?:it|this|that|the (?:bill|balance|total|amount)) [\p{L}0-9 ]{3,88}?)[,? ]+(what|how much)(?:['’]s| is| would| will) (that|it|this)(?: be| cost| come to)? (each|per person|a person|apiece|for each of us)[?!.]*$"#,
+                raw) {
+            return shares(pair[2] + " is " + pair[3] + " " + pair[4] + " " + pair[1])
+        }
         // "How much would that be if we divided it between four people?"
         // Only a whole headcount and a reference to a known amount qualify.
         if let m = LocalText.match(
@@ -47,6 +72,13 @@ extension OrderedMath {
         } else if let m = LocalText.match(
             #"^(?:(?:no|actually|sorry|wait|now) )?(?:there are|there will be|we are|it s|we have|we ve got) (?:just |only |now )?(.+?) (?:of us|people|persons|guests|friends|attendees|participants|diners|in our group)(?: now| instead| after all)?$"#,
             s)
+        {
+            n = m[1]
+            replace = true
+        } else if !LocalText.has(#"[-+−$%]|\d[.,/]\d"#,raw),
+            let m = LocalText.match(
+                #"^(?:what|how) about (?:just )?([\p{L}0-9 ]{1,38}) (?:people|persons|friends|of us|guests|attendees|participants) instead$"#,
+                s)
         {
             n = m[1]
             replace = true

@@ -6,7 +6,12 @@ import SkyfallVoice
 
 /// Voice gate for the personal build. Never stores raw audio or enrollment transcripts.
 @MainActor public final class OwnerVoice: ObservableObject {
-    public static let shared = OwnerVoice()
+    public static let shared = OwnerVoice(preferences: .standard)
+    // Only an explicit local opt-out enables unverified speech. A missing
+    // model or an unreadable enrollment must still lock the default mode.
+    private static let anySpeakerKey = "skyfall.acceptAnySpeaker"
+    private let preferences: UserDefaults?
+    @Published public private(set) var verifiesSpeaker: Bool
     public static let phrases = [
         "Please show me the project folder on this computer.",
         "I want to review my calendar for tomorrow morning.",
@@ -26,7 +31,7 @@ import SkyfallVoice
     @Published public private(set) var missedVoice: MissedVoice?
     @Published public private(set) var learnedCount = 0
     @Published public private(set) var stricterMatch = false
-    public var canLearn: Bool { !stricterMatch && learnedCount < VoiceVariations.limit }
+    public var canLearn: Bool { verifiesSpeaker && !stricterMatch && learnedCount < VoiceVariations.limit }
     private var variations = VoiceVariations()
     private var offered: VoiceVariations.Offer?
     private var discardOffer: Task<Void, Never>?
@@ -58,16 +63,37 @@ import SkyfallVoice
               SpeakerEncoder.score(clean, anchor) >= 0.42 else { return nil }
         return SpeakerEncoder.mean([clean, anchor])
     }
-    init(file: URL? = nil) {
+    init(file: URL? = nil, preferences: UserDefaults? = nil) {
+        self.preferences = preferences
+        verifiesSpeaker = (preferences?.object(forKey: Self.anySpeakerKey) as? Bool) != true
         self.file =
             file
             ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Skyfall Personal/owner.json")
         hasProfile = FileManager.default.fileExists(atPath: self.file.path)
     }
+    /// The menu only permits changes between listening sessions.
+    @discardableResult public func setSpeakerVerification(_ enabled: Bool) -> Bool {
+        guard let preferences, !ready, mode == .locked else { return false }
+        if enabled { preferences.removeObject(forKey: Self.anySpeakerKey) }
+        else { preferences.set(true, forKey: Self.anySpeakerKey) }
+        revision &+= 1
+        verifiesSpeaker = enabled
+        return true
+    }
+
     func prepare(_ engine: SpeakerEncoder?) {
         clearVariations()
         revision += 1
+        if !verifiesSpeaker {
+            encoder = nil
+            profile = nil
+            original = nil
+            ready = true
+            mode = .active
+            status = "Speaker verification off. Anyone nearby can issue commands."
+            return
+        }
         stricterMatch = FileManager.default.fileExists(atPath: stricterFile.path)
         encoder = engine
         ready = engine != nil
@@ -124,7 +150,7 @@ import SkyfallVoice
     }
 
     public func begin() {
-        guard ready, !hasProfile else { return }
+        guard verifiesSpeaker, ready, !hasProfile else { return }
         startSamples(improve: false)
     }
     /// The profile panel requires macOS device-owner authentication first.
@@ -158,6 +184,7 @@ import SkyfallVoice
         status = "Test mode. Speak a command. Nothing will run."
     }
     public func cancel() {
+        guard verifiesSpeaker else { return }
         dismissMiss()
         improving = false
         lastCheck = nil
@@ -328,7 +355,7 @@ import SkyfallVoice
             case .quiet: return "Input too quiet"
             case .unreadable: return "Audio unclear"
             case .different: return "Voice didn’t match"
-            case .uncertain: return "Below the stricter threshold"
+            case .uncertain: return "Voice match uncertain"
             case .inconsistent: return "Part didn’t match"
             case .matched: return "Voice matched"
             }
@@ -353,11 +380,29 @@ import SkyfallVoice
     /// only the most recent passing chunk per position until the span ends.
     /// Always check the whole clip, any new sound and a shifted end window.
     final class WindowChecks: @unchecked Sendable {
+        let continuity = SpeakerContinuity()
+        @MainActor var continuityOrigin: Int?
         // Never mix lower precision progress results with the final check.
         fileprivate let progressSections = Sections()
-        fileprivate let edges = EdgeChecks()
-        fileprivate let progressEdges = EdgeChecks()
-        private let sections = Sections()
+        fileprivate let edges: EdgeChecks
+        fileprivate let progressEdges: EdgeChecks
+        // The progress tap and the final detector normally start a
+        // different distance before the first word. Keep independent
+        // caches so interim frames cannot evict a prepared detector cut.
+        fileprivate let predictedEdges: EdgeChecks
+        fileprivate let predictedSections = Sections()
+        private let sections: Sections
+
+        /// Restoring a quiet onset leaves the end of the recording
+        /// unchanged. Share only the exact end vectors with that second
+        /// view of this span. Both views still check their own start,
+        /// whole clip, sliding windows and enrollment scores.
+        init(sharingEnd original: WindowChecks? = nil) {
+            edges = EdgeChecks(sharingEnd: original?.edges)
+            progressEdges = EdgeChecks(sharingEnd: original?.progressEdges)
+            predictedEdges = EdgeChecks(sharingEnd: original?.predictedEdges)
+            sections = Sections(sharingEnd: original?.sections)
+        }
         // One whole-clip embedding per live span. The final authorization
         // still scores the entire waveform against the current profile,
         // checks overlapping windows and evaluates conflicting speakers.
@@ -365,6 +410,27 @@ import SkyfallVoice
         private let whole = Embedding()
         func embedding(_ audio: [Float], encoder: SpeakerEncoder) -> [Float]? {
             whole.get(audio, encoder: encoder)
+        }
+        fileprivate func strongCPU(_ audio: [Float], reference: [Float]) -> Bool {
+            whole.matches(audio, reference: reference, floor: OwnerVoice.strongerFloor)
+        }
+        /// Read the comparisons just made on the unextended speech. A
+        /// restored onset or release must not manufacture stronger edges.
+        fileprivate func consistentEnd(_ audio: [Float], reference: [Float], using encoder: SpeakerEncoder) -> Bool {
+            guard audio.count >= 22400 else { return true }
+            guard let center = whole.cpuScore(audio, reference: reference, using: encoder) else { return false }
+            let a = OwnerVoice.probeOffset(audio, first: true)
+            let b = OwnerVoice.probeOffset(audio, first: false)
+            let first = Array(audio.dropFirst(a).prefix(12800))
+            let last = Array(audio.dropLast(b).suffix(12800))
+            guard let opening = edges.opening.cpuScore(first, reference: reference, using: encoder),
+                let closing = edges.closing.cpuScore(last, reference: reference, using: encoder) else { return false }
+            return OwnerVoice.consistentEnd(whole: center, opening: opening, closing: closing,
+                independent: audio.count - a - b >= 25600)
+        }
+        fileprivate func confirmsShortSwitch(_ audio: [Float], reference: [Float]) -> Bool {
+            whole.matches(audio, reference: reference, floor: 0.65)
+                && edges.confirmSwitch(audio, reference: reference)
         }
         /// A louder owner at the end mustn't rescue an earlier conflicting
         /// speaker. Allow a single marginal score on a short initial prefix.
@@ -431,10 +497,46 @@ import SkyfallVoice
         return first
     }
 
-    private final class Embedding: @unchecked Sendable {
+    /// A very similar voice can clear the long-clip floor while neither
+    /// edge supplies short-clip evidence. Also catch a sustained opening
+    /// followed by a much weaker ending without an audible gap. Requiring
+    /// every word to match a short-command cutoff rejects ordinary changes
+    /// of phoneme. Compare equal durations and only measure the drop when
+    /// their samples are disjoint. This check can veto, never grant a match.
+    nonisolated static func consistentEnd(whole: Float, opening: Float, closing: Float,
+        independent: Bool) -> Bool {
+        guard whole.isFinite, opening.isFinite, closing.isFinite,
+            whole >= 0.54 || min(opening, closing) >= 0.54 else { return false }
+        return !independent || opening < 0.60 || closing >= 0.54 || opening - closing < 0.12
+    }
+
+    fileprivate final class Embedding: @unchecked Sendable {
         private let lock = NSLock()
         private var previous: (audio: [Float], vector: [Float])?
         private weak var previousEncoder: SpeakerEncoder?
+
+        /// The same pinned CPU encoder can be scheduled on different
+        /// lanes. The check remains valid only on the exact same audio.
+        /// Never use a partial accelerator result as the final comparison.
+        func cpuScore(_ audio: [Float], reference: [Float], using encoder: SpeakerEncoder) -> Float? {
+            let cached: [Float]? = lock.withLock {
+                guard previousEncoder?.acceleratedLimit == 0, let previous,
+                    PreparedTranscript.identical(audio, previous.audio) else { return nil }
+                return previous.vector
+            }
+            guard encoder.acceleratedLimit == 0, let vector = cached ?? encoder.encode(audio) else { return nil }
+            return SpeakerEncoder.score(vector, reference)
+        }
+
+        /// A fast endpoint needs a strong CPU match on this precise clip.
+        /// Never hold up microphone intake waiting on a newer snapshot.
+        func matches(_ audio: [Float], reference: [Float], floor: Float) -> Bool {
+            guard lock.try() else { return false }
+            defer { lock.unlock() }
+            guard previousEncoder?.acceleratedLimit == 0, let previous,
+                PreparedTranscript.identical(audio, previous.audio) else { return false }
+            return SpeakerEncoder.score(previous.vector, reference) >= floor
+        }
 
         func get(_ audio: [Float], encoder: SpeakerEncoder) -> [Float]? {
             lock.lock()
@@ -477,8 +579,27 @@ import SkyfallVoice
     /// 800 ms. If one match is weak, also require support on the same
     /// side over 1.12 s. Neither check replaces whole-clip verification.
     fileprivate final class EdgeChecks: Sendable {
-        private let opening = Embedding()
-        private let closing = Embedding()
+        fileprivate let opening = Embedding()
+        fileprivate let closing: Embedding
+        private let longerOpening = Embedding()
+        private let longerClosing: Embedding
+
+        init(sharingEnd original: EdgeChecks? = nil) {
+            closing = original?.closing ?? Embedding()
+            longerClosing = original?.longerClosing ?? Embedding()
+        }
+
+        func confirmSwitch(_ audio: [Float], reference: [Float]) -> Bool {
+            guard (14400...22400).contains(audio.count) else { return false }
+            return closing.matches(Array(audio.suffix(12800)), reference: reference, floor: 0.60)
+                && opening.matches(Array(audio.prefix(12800)), reference: reference, floor: 0.54)
+        }
+
+        func prepareOpening(_ audio: [Float], using encoder: SpeakerEncoder) {
+            guard audio.count >= 20480 else { return }
+            let offset = OwnerVoice.probeOffset(audio, first: true)
+            _ = opening.get(Array(audio.dropFirst(offset).prefix(12800)), encoder: encoder)
+        }
 
         func accepts(_ audio: [Float], encoder: SpeakerEncoder, reference: [Float]) -> Bool? {
             guard audio.count > 12800 else { return true }
@@ -499,7 +620,8 @@ import SkyfallVoice
                 guard score >= 0.32 else { return false }
                 if score < 0.40, source.count > 17920 {
                     let longer = Array(first ? source.prefix(17920) : source.suffix(17920))
-                    guard let nearby = encoder.encode(longer),
+                    let extended = first ? longerOpening : longerClosing
+                    guard let nearby = extended.get(longer, encoder: encoder),
                         SpeakerEncoder.score(nearby, reference) >= 0.32 else { return false }
                 }
             }
@@ -511,14 +633,203 @@ import SkyfallVoice
     /// same first sentence. WindowChecks only reuses its embedding when
     /// both the original waveform and the encoder are identical.
     @MainActor final class PhraseChecks {
-        private var checks = [WindowChecks]()
+        fileprivate struct Pair: Sendable {
+            let primary: SpeakerEncoder
+            let alternate: SpeakerEncoder
+        }
+        private var pair: Pair?
+
+        /// Only the same two pinned CPU models can share an utterance.
+        /// Once allocated, a window keeps its own encoder through the
+        /// final comparison. A different model invalidates its cache.
+        func enableParallelChecks(primary: SpeakerEncoder?, alternate: SpeakerEncoder?) {
+            guard pair == nil, endpointChecks.isEmpty, let primary, let alternate,
+                primary !== alternate, primary.acceleratedLimit == 0,
+                alternate.acceleratedLimit == 0, primary.dimension == alternate.dimension
+            else { return }
+            pair = Pair(primary: primary, alternate: alternate)
+        }
+
+        /// A repositioned boundary or an accelerator fallback must never
+        /// evict the CPU comparison for the identical, stationary prefix.
+        fileprivate final class Window: Sendable {
+            private let cpu = Embedding()
+            private let fast = Embedding()
+            private let pair: Pair?
+            init(pair: Pair? = nil) { self.pair = pair }
+
+            func embedding(_ audio: [Float], encoder: SpeakerEncoder) -> [Float]? {
+                let worker = pair.flatMap { $0.primary === encoder ? $0.alternate : nil } ?? encoder
+                return (worker.acceleratedLimit > 0 ? fast : cpu).get(audio, encoder: worker)
+            }
+        }
+        private var checks = [Window]()
+        private var endpointChecks = [Window]()
+        fileprivate var hasEndpoint: Bool { !endpointChecks.isEmpty }
+        private var preparation: Task<Void, Never>?
         nonisolated init() {}
-        func sections(_ count: Int) -> [WindowChecks] {
-            while checks.count < count { checks.append(WindowChecks()) }
+        fileprivate func sections(_ count: Int, endpoint: Bool) -> [Window] {
+            if endpoint {
+                while endpointChecks.count < count {
+                    endpointChecks.append(Window(pair: endpointChecks.count.isMultiple(of: 2) ? nil : pair))
+                }
+                return endpointChecks
+            }
+            while checks.count < count { checks.append(Window()) }
             return checks
         }
-    }
 
+        func cancel() {
+            preparation?.cancel()
+            preparation = nil
+        }
+
+        /// At a change of addressee the isolated predicate can be
+        /// identical to the independent second clause. Share only that
+        /// window's CPU work. Embedding.get still checks encoder identity
+        /// and every sample. The two decisions keep distinct thresholds.
+        func addressChecks(_ audio: [Float], original: SpokenSections.Boundaries,
+            additional: SpokenSections.Boundaries) -> PhraseChecks {
+            let result = PhraseChecks()
+            guard original.marks.count == 1, original.requests == [1],
+                let (_, predicate) = additional.isolatedRequest(count: audio.count),
+                let (slot, _) = Self.comparisons(audio, original).first(where: { $0.1 == predicate })
+            else { return result }
+            let window = sections(slot + 1, endpoint: true)[slot]
+            result.endpointChecks = [Window(pair: slot.isMultiple(of: 2) ? pair : nil), window]
+            return result
+        }
+
+        /// The auxiliary comparisons have distinct slots so another
+        /// candidate cannot displace a stable phrase or vice versa. These
+        /// slots are private to one recording. The normal encoder and
+        /// byte-for-byte check still run at each use.
+        fileprivate enum Probe: Int, CaseIterable, Sendable {
+            case terminal, argument, left, right, predicate, onset, independent, edge, earlier
+
+            // The verifier supports up to six boundaries and three
+            // comparisons per phrase. Keep those slots intact.
+            var slot: Int { 21 + rawValue }
+
+            static func slots(_ bounds: SpokenSections.Boundaries) -> Int {
+                let primary = 3 * (bounds.marks.count + 1)
+                guard bounds.marks.count <= 6, bounds.join != nil || bounds.argument != nil else {
+                    return primary
+                }
+                return 21 + allCases.count
+            }
+
+            static func jobs(_ audio: [Float], _ bounds: SpokenSections.Boundaries)
+                -> [(Int, Range<Int>)] {
+                let n = audio.count
+                var work = [(Int, Range<Int>)]()
+                func add(_ key: Probe, _ from: Int, _ end: Int) {
+                    if from >= 0, end <= n, end - from >= 11200 {
+                        work.append((key.slot, from..<end))
+                    }
+                }
+                if let split = bounds.argument, (11200...n).contains(split) {
+                    add(.terminal, n - 12800, n)
+                    if n - split < 11200 {
+                        add(.argument, max(0, split - 19200), split)
+                        if n - split >= 9920, !bounds.marks.isEmpty, bounds.handoff == nil {
+                            add(.edge, n - 11200, n)
+                            add(.earlier, n - 14080, n - 1280)
+                        }
+                    } else { add(.argument, split, n) }
+                }
+                guard let join = bounds.join, bounds.marks.count == 1, let mark = bounds.marks.first,
+                    n >= 22400, (0..<n).contains(mark),
+                    let parts = SpokenSections.ranges(audio, marks: [mark]), parts.count == 2 else { return work }
+                let split: Int
+                switch join {
+                case .qualifier:
+                    split = n - 11200
+                case .question:
+                    split = parts[0].upperBound
+                    add(.predicate, mark + 640, n)
+                case .conjunction(let verb):
+                    guard (1280..<n).contains(verb) else { return work }
+                    split = verb
+                    add(.onset, 0, verb - 640)
+                    add(.independent, mark + 640, n)
+                    add(.predicate, verb + 640, n)
+                }
+                if parts[0] != 0..<split { add(.left, 0, split) }
+                if parts[1] != split..<n { add(.right, split, n) }
+                return work
+            }
+        }
+
+        /// Fill a few CPU embeddings while the independent verification
+        /// of the whole waveform is running. No speaker or action verdict
+        /// is stored. The final pass still computes its own cuts, checks
+        /// every sample and compares against the current voice profile.
+        func prepare(_ audio: [Float], boundaries: SpokenSections.Boundaries, using model: SpeakerEncoder,
+            completedOnly: Bool = false) {
+            cancel()
+            guard model.acceleratedLimit == 0, (11200...163840).contains(audio.count),
+                boundaries.marks.count <= 6, !boundaries.uninterrupted else { return }
+            let windows = sections(Probe.slots(boundaries), endpoint: true)
+            let lanes = pair?.primary === model ? 2 : 1
+            preparation = Task.detached(priority: completedOnly ? .utility : .userInitiated) {
+                let extra = Probe.jobs(audio, boundaries)
+                let jobs = (Self.comparisons(audio, boundaries) + extra).filter { slot, region in
+                    !completedOnly || (slot < boundaries.marks.count * 3 || slot >= 21)
+                        && region.upperBound <= audio.count - 1920
+                }
+                guard !jobs.isEmpty, !Task.isCancelled else { return }
+                @Sendable func prepareLane(_ lane: Int) {
+                    for (slot, region) in jobs where slot % lanes == lane {
+                        guard !Task.isCancelled, windows.indices.contains(slot),
+                            windows[slot].embedding(Array(audio[region]), encoder: model) != nil else { return }
+                    }
+                }
+                if lanes == 1 { prepareLane(0); return }
+                await withTaskGroup(of: Void.self) { group in
+                    group.addTask { prepareLane(1) }
+                    prepareLane(0)
+                }
+            }
+        }
+
+        /// This is only a work list. The verifier independently computes
+        /// all ranges, including any new boundary that appears at release.
+        nonisolated private static func comparisons(_ audio: [Float], _ boundaries: SpokenSections.Boundaries)
+            -> [(Int, Range<Int>)] {
+            if let (a, b) = boundaries.separatedVoices(count: audio.count) { return [(0, a), (1, b)] }
+            if let (a, b) = boundaries.isolatedRequest(count: audio.count) { return [(0, a), (1, b)] }
+            var jobs = [(Int, Range<Int>)]()
+            if let gap = boundaries.handoff, gap >= 8000, gap <= audio.count - 11200 {
+                jobs.append((2, gap..<min(audio.count, gap + 19200)))
+            }
+            guard !boundaries.marks.isEmpty,
+                let parts = SpokenSections.ranges(audio, marks: boundaries.marks) else { return jobs }
+            for (index, region) in parts.enumerated() {
+                guard region.count >= 11200 else { return jobs }
+                jobs.append((3 * index, region))
+                guard index > 0 else { continue }
+                let target = boundaries.targets[index]
+                guard target != nil || boundaries.requests.contains(index) else { continue }
+                let window: Range<Int>?
+                if let target {
+                    window = SpokenSections.targetWindow(parts, at: index, word: target)
+                } else {
+                    window = SpokenSections.independentWindow(parts, at: index,
+                        mark: boundaries.questions[index] ?? boundaries.marks[index-1])
+                }
+                guard let cut = window else { return jobs }
+                jobs.append((3 * index + 1, cut))
+                if let tail = boundaries.objectTail(cut, at: index) {
+                    jobs.append((3 * index + 2, tail))
+                } else if target != nil, cut.count >= 14400 || index + 1 < parts.count {
+                    let end = region.upperBound
+                    jobs.append((3 * index + 2, (end - min(12800, cut.count))..<end))
+                }
+            }
+            return jobs
+        }
+    }
     enum PhraseEvidence: Sendable { case ordinary, short, request, destination, pairedDestination }
 
     /// Two voices can both clear the profile cut yet disagree with one
@@ -552,8 +863,113 @@ import SkyfallVoice
         return owner >= 0.70 || (owner >= 0.60 && neighbor >= continuity)
     }
 
+    /// The modal question includes the predicate. These two cuts overlap
+    /// and cannot corroborate each other against a weak profile match.
+    nonisolated static func matchesRequest(_ question: [Float], predicate: [Float], reference: [Float]) -> Bool {
+        let a = SpeakerEncoder.score(question, reference)
+        let b = SpeakerEncoder.score(predicate, reference)
+        let pair = SpeakerEncoder.score(question, predicate)
+        return a.isFinite && b.isFinite && pair.isFinite
+            && a >= strongerFloor && b >= strongerFloor && pair >= 0.44
+    }
+
+    /// An 80 ms timestamp error can separate the last phoneme of an
+    /// opening from its verb, or leave a qualifier shorter than a standalone
+    /// speaker window. In continuous speech only, check two *disjoint*
+    /// windows in addition to the original overlapping views. No synthetic
+    /// audio, shared samples or new profile data may complete either window.
+    private nonisolated static func joinedEvidence(_ audio: [Float], cuts: SpokenSections.Boundaries,
+        parts: [Range<Int>], opening: [Float], checks: [PhraseChecks.Window],
+        engine: SpeakerEncoder, reference: [Float]) -> Bool {
+        guard let join = cuts.join, cuts.handoff == nil, !cuts.isolateRequest, cuts.marks.count == 1,
+            let mark = cuts.marks.first, parts.count == 2, audio.count >= 22400,
+            !Task.isCancelled else { return false }
+        func probe(_ key: PhraseChecks.Probe, _ range: Range<Int>) -> [Float]? {
+            let slot = parts[0] == range ? 0 : parts[1] == range ? 3 : key.slot
+            guard checks.indices.contains(slot) else { return nil }
+            return checks[slot].embedding(Array(audio[range]), encoder: engine)
+        }
+        func pair(at split: Int) -> (before: [Float], after: [Float])? {
+            guard (11200...(audio.count - 11200)).contains(split),
+                let left = probe(.left, 0..<split),
+                let right = probe(.right, split..<audio.count),
+                sameRequest(before: left, after: right, reference: reference),
+                SpeakerEncoder.score(left, right) >= 0.44 else { return nil }
+            return (left, right)
+        }
+        switch join {
+        case .qualifier:
+            guard SpokenSections.joined(audio, at: mark),
+                let name = cuts.targets[1], name > mark, name <= audio.count - 3200,
+                (6400..<11200).contains(audio.count - mark),
+                SpeakerEncoder.score(opening, reference) >= strongerFloor,
+                let voices = pair(at: audio.count - 11200),
+                SpeakerEncoder.score(voices.before, reference) >= strongerFloor,
+                SpeakerEncoder.score(voices.after, reference) >= 0.65,
+                phraseMatch(voices.after, reference: reference, previous: voices.before, accelerated: false,
+                    evidence: .short) == true,
+                SpeakerEncoder.score(voices.before, opening) >= 0.85 else { return false }
+            // A different voice naming the browser can contradict the
+            // 700 ms window, even when the site's final syllable matches.
+            for start in Set([mark, max(mark, name - 1280), name]) {
+                if engine.conflictsWithEnding(Array(audio[start...]), reference: reference, before: voices.before) {
+                    return false
+                }
+            }
+            return true
+        case .conjunction(let verb):
+            // Include a short connecting word in the opening, and
+            // independently authenticate everything from the verb.
+            guard parts[0].count == 11200, (8000...12800).contains(mark),
+                (1280...4480).contains(verb - mark), verb <= audio.count - 11840,
+                SpokenSections.joined(Array(audio.prefix(verb+3200)), at: mark),
+                SpeakerEncoder.score(opening, reference) >= 0.44,
+                let voices = pair(at: verb), SpeakerEncoder.score(voices.before, reference) >= 0.60,
+                SpeakerEncoder.score(voices.before, opening) >= 0.70,
+                let head = probe(.onset, 0..<(verb - 640)),
+                SpeakerEncoder.score(head, reference) >= 0.60,
+                SpeakerEncoder.score(head, opening) >= 0.70,
+                let request = probe(.predicate, (verb + 640)..<audio.count),
+                let independent = probe(.independent, (mark + 640)..<audio.count),
+                matchesRequest(voices.after, predicate: request, reference: reference),
+                matchesRequest(independent, predicate: request, reference: reference),
+                phraseMatch(request, reference: reference, previous: voices.before,
+                    accelerated: false, evidence: .request) == true,
+                phraseMatch(request, reference: reference, previous: head,
+                    accelerated: false, evidence: .request) == true,
+                !engine.conflictsWithEnding(Array(audio.prefix(min(mark, 11199))),
+                    reference: reference, before: voices.after)
+            else { return false }
+            return true
+        case .question:
+            // For a single embedded question, independently require the
+            // opening and the question at the acoustic boundary, plus
+            // the ordinary unpadded predicate starting 40 ms later.
+            let split = parts[0].upperBound
+            guard SpokenSections.joined(audio, at: mark), abs(mark - split) <= 1280,
+                mark + 640 <= audio.count - 11200, SpeakerEncoder.score(opening, reference) >= 0.65,
+                let voices = pair(at: split), SpeakerEncoder.score(voices.after, reference) >= 0.65,
+                SpeakerEncoder.score(voices.before, voices.after) >= 0.54,
+                let anchor = SpeakerEncoder.mean([voices.before, voices.after]),
+                SpeakerEncoder.score(anchor, reference) >= strongerFloor,
+                let clause = probe(.predicate, (mark + 640)..<audio.count),
+                SpeakerEncoder.score(clause, reference) >= 0.65,
+                sameRequest(before: opening, after: clause, reference: reference),
+                SpeakerEncoder.score(voices.after, clause) >= 0.90 else { return false }
+            return true
+        }
+    }
+
     enum PhraseVerdict: Sendable, Equatable {
-        case matched, pendingClause(Int), connectorOnly, denied
+        case matched, pendingClause(Int), collectingTail, connectorOnly, denied
+
+        /// A new speaker check needs 700 ms of its own audio. Until
+        /// then an unmarked pause supplies no verdict. In particular it
+        /// cannot authorize a switch, an answer, or another clause.
+        static func awaitingTail(gap: Int, samples: Int, final: Bool) -> Bool {
+            !final && (11200...320000).contains(samples) && gap >= 11200
+                && gap < samples && samples - gap < 11200
+        }
 
         /// A new clause can be incomplete while the recognizer is already
         /// revising its words. Record which earlier clauses still passed.
@@ -601,15 +1017,277 @@ import SkyfallVoice
             && SpeakerEncoder.score(tail, previous) >= 0.38
     }
 
+    /// An extra veto on a discontinuous request. A marginal comparison
+    /// on the object needs continuity with the voice that gave the verb.
+    /// The ordinary whole-clip, edge and section checks always apply.
+    nonisolated static func sameRequest(before: [Float], after: [Float], reference: [Float]) -> Bool {
+        let a = SpeakerEncoder.score(before, reference)
+        let b = SpeakerEncoder.score(after, reference)
+        let pair = SpeakerEncoder.score(before, after)
+        return a.isFinite && b.isFinite && pair.isFinite && a >= 0.32 && b >= 0.54
+            && (pair >= 0.44 || (b >= strongerFloor && pair >= 0.32))
+    }
+
+    /// A short noun at the end of a single question can sound noticeably
+    /// different from the first half. Require agreement with enrollment
+    /// on three cuts of the object, including an unshared interior. This
+    /// cannot excuse an unknown voice or authorize a second command.
+    nonisolated static func corroboratesObject(before: [Float], phrase: [Float], isolated: [Float],
+        interior: [Float], reference: [Float]) -> Bool {
+        let all = [before, phrase, isolated, interior]
+        guard all.allSatisfy({ $0.count == reference.count && !$0.isEmpty }),
+            SpeakerEncoder.score(before, reference) >= 0.60,
+            SpeakerEncoder.score(phrase, reference) >= strongerFloor,
+            SpeakerEncoder.score(phrase, before) >= 0.44,
+            SpeakerEncoder.score(isolated, reference) >= 0.65,
+            SpeakerEncoder.score(interior, reference) >= 0.65,
+            SpeakerEncoder.score(isolated, interior) >= 0.85,
+            SpeakerEncoder.score(phrase, interior) >= 0.75,
+            let anchor = SpeakerEncoder.mean([before, reference]),
+            SpeakerEncoder.score(interior, anchor) >= 0.56,
+            let object = SpeakerEncoder.mean([phrase, isolated, interior])
+        else { return false }
+        return SpeakerEncoder.score(object, reference) >= strongerFloor
+    }
+
+    /// A fixed tail can cut through a spoken name. Compare that name
+    /// in full from the first destination token, keeping the same final
+    /// phoneme. Only consider an interior destination between two strong
+    /// independent matches. A disagreement with either neighbor, an
+    /// inconsistent ending or a weak standalone name still vetoes it.
+    nonisolated static func corroboratedName(before: [Float], phrase: [Float], after: [Float],
+        core: [Float], name: [Float], tail: [Float], reference: [Float]) -> Bool {
+        let all = [before, phrase, after, core, name, tail]
+        guard !reference.isEmpty, all.allSatisfy({ $0.count == reference.count }),
+            [before, phrase, after].allSatisfy({ SpeakerEncoder.score($0, reference) >= strongerFloor }),
+            SpeakerEncoder.score(before, after) >= 0.54,
+            SpeakerEncoder.score(phrase, before) >= 0.54, SpeakerEncoder.score(phrase, after) >= 0.54,
+            SpeakerEncoder.score(core, reference) >= 0.60, SpeakerEncoder.score(core, before) >= 0.54,
+            sameRequest(before: before, after: name, reference: reference),
+            sameRequest(before: after, after: name, reference: reference),
+            SpeakerEncoder.score(core, name) >= 0.85,
+            SpeakerEncoder.score(name, tail) >= 0.85,
+            SpeakerEncoder.score(tail, before) >= 0.44, SpeakerEncoder.score(tail, reference) >= 0.44,
+            let anchor = SpeakerEncoder.mean([reference, before]), SpeakerEncoder.score(tail, anchor) >= 0.54
+        else { return false }
+        let interior = SpeakerEncoder.score(core, tail)
+        if interior >= 0.85 { return true }
+        // The unpadded cut can omit the final phoneme. Require the same
+        // continuity with the combined name and interior, and stronger
+        // independent evidence on *both* cuts. Neither side of the split
+        // nor a disagreement with the actual final word can be ignored.
+        guard interior >= 0.80, SpeakerEncoder.score(core, reference) >= strongerFloor,
+            SpeakerEncoder.score(core, name) >= 0.90,
+            [reference, before, after].allSatisfy({ SpeakerEncoder.score(name, $0) >= 0.60 }),
+            let combined = SpeakerEncoder.mean([name, core]) else { return false }
+        return SpeakerEncoder.score(combined, tail) >= 0.85
+    }
+
+    /// In a short direction the words "next tab" can be too short to
+    /// compare independently. Check the entire noun phrase beginning at
+    /// the article, with the same thresholds as a separate request. Keep
+    /// the normal comparison on the suffix and check for a contradictory
+    /// voice on the direction and noun, without borrowing the article.
+    private nonisolated static func continuousDirection(
+        _ audio: [Float], cuts: SpokenSections.Boundaries, before: [Float], suffix: [Float],
+        engine: SpeakerEncoder, reference: [Float]
+    ) -> Bool {
+        guard let direction = cuts.direction, cuts.marks.count == 1, let next = cuts.marks.first,
+            cuts.handoff == nil, cuts.ordinals == [1], cuts.targets.isEmpty, cuts.requests.isEmpty
+        else { return false }
+        return continuousDirection(audio, direction: direction, next: next, before: before,
+            suffix: suffix, engine: engine, reference: reference)
+    }
+
+    private nonisolated static func continuousDirection(
+        _ audio: [Float], direction: SpokenSections.Boundaries.Direction, next: Int,
+        before: [Float], suffix: [Float], engine: SpeakerEncoder, reference: [Float]
+    ) -> Bool {
+        guard direction.article >= 3200, direction.article < next, next < direction.noun,
+            direction.noun < audio.count, (6400...16000).contains(audio.count - next),
+            SpeakerEncoder.score(before, reference) >= 0.60,
+            phraseMatch(suffix, reference: reference, previous: before, accelerated: false) == true,
+            SpokenSections.joined(audio, at: next)
+        else { return false }
+        // The transducer places a word on an 80 ms grid. An unstressed
+        // article can move one frame. Check the independently audible
+        // suffix above and the unshared noun below for both alignments.
+        func agrees(at start: Int) -> Bool {
+            guard start >= 0, (11200...24000).contains(audio.count - start),
+                let object = engine.encode(Array(audio[start...])) else { return false }
+            return phraseMatch(object, reference: reference, previous: before,
+                accelerated: false, evidence: .request) == true
+        }
+        let start = max(direction.article - 2560, next - 6400)
+        guard agrees(at: start) || agrees(at: start - 1280) else { return false }
+        for index in [next, min(direction.noun, audio.count - 3840)] {
+            let part = Array(audio[index...])
+            if part.count < 11200 {
+                guard !engine.conflictsWithEnding(part, reference: reference, before: before) else { return false }
+            } else {
+                guard let v = engine.encode(part), sameRequest(before: before, after: v, reference: reference)
+                else { return false }
+            }
+        }
+        return true
+    }
+
+    /// The final CPU transcript often arrives while the speaker is still
+    /// pausing. Use that time for the independent checks of short endings
+    /// and adjacent phrases. This is a single outstanding operation on one
+    /// prepared recording, never a rolling grant of speaker identity.
+    @MainActor final class PendingSections {
+        private weak var owner: OwnerVoice?
+        private weak var encoder: SpeakerEncoder?
+        private let revision: Int
+        private let samples: [Float]
+        private let cuts: SpokenSections.Boundaries
+        private let connector: Bool
+        private let result: Task<PhraseVerdict, Never>
+
+        init?(owner: OwnerVoice, encoder: SpeakerEncoder, audio: [Float], ticket: Int,
+            cuts steps: SpokenSections.Boundaries, connector trailing: Bool, cache: PhraseChecks) {
+            guard !steps.uninterrupted, steps.marks.count <= 6, (11200...163840).contains(audio.count),
+                owner.mode == .active, owner.revision == ticket, encoder.acceleratedLimit == 0
+            else { return nil }
+            self.owner = owner
+            self.encoder = encoder
+            revision = ticket
+            samples = audio
+            cuts = steps
+            connector = trailing
+            result = Task {
+                await owner.verifiesPhrases(audio, at: ticket, boundaries: steps, cache: cache,
+                    final: true, using: encoder, accelerators: nil, trailingConnector: trailing, reporting: false)
+            }
+        }
+
+        deinit { result.cancel() }
+
+        func covers(_ bounds: SpokenSections.Boundaries, trailing: Bool) -> Bool {
+            cuts == bounds && connector == trailing
+        }
+
+        func finished(owner: OwnerVoice, encoder: SpeakerEncoder, ticket: Int,
+            audio: [Float], cuts: SpokenSections.Boundaries, connector: Bool) async -> Bool {
+            guard self.owner === owner, self.encoder === encoder, revision == ticket,
+                covers(cuts, trailing: connector),
+                PreparedTranscript.identical(samples, audio) else { return false }
+            return await result.value == .matched
+        }
+    }
+
     func verifiesPhrases(_ audio: [Float], at ticket: Int, boundaries: SpokenSections.Boundaries,
         cache: PhraseChecks, final: Bool, using dedicated: SpeakerEncoder?,
-        accelerators: Accelerators?, trailingConnector: Bool = false) async -> PhraseVerdict {
-        guard revision == ticket, mode == .active, let engine = dedicated ?? encoder,
-            let profile, !Task.isCancelled else { return .denied }
+        accelerators: Accelerators?, trailingConnector: Bool = false, reporting: Bool = true,
+        pending: PendingSections? = nil) async -> PhraseVerdict {
+        guard revision == ticket, mode == .active, !Task.isCancelled else { return .denied }
+        if !verifiesSpeaker {
+            guard ready, Self.audible(audio) else { return .denied }
+            if let gap = boundaries.handoff,
+                PhraseVerdict.awaitingTail(gap: gap, samples: audio.count, final: final) { return .collectingTail }
+            return .matched
+        }
+        guard let engine = dedicated ?? encoder, let profile else { return .denied }
         let marks = boundaries.marks
-        guard !marks.isEmpty else { return .matched }
-        let checks = cache.sections(3 * (marks.count + 1))
+        guard !boundaries.uninterrupted else { return .matched }
+        if final, reporting, let pending, await pending.finished(owner: self, encoder: engine,
+            ticket: ticket, audio: audio, cuts: boundaries, connector: trailingConnector) {
+            guard revision == ticket, mode == .active, !Task.isCancelled else { return .denied }
+            return .matched
+        }
+        let checks = cache.sections(PhraseChecks.Probe.slots(boundaries), endpoint: final && cache.hasEndpoint)
         let verdict = await Task.detached(priority: .userInitiated) { () -> PhraseVerdict in
+            if let split = boundaries.argument {
+                // The last 800 ms alone can include enough of the first
+                // person to hide another person supplying the payload.
+                // Veto a weak ending, including a very short isolated
+                // word. Neither comparison can approve the whole clip.
+                let tailSlot = PhraseChecks.Probe.terminal.slot, argumentSlot = PhraseChecks.Probe.argument.slot
+                guard split >= 11200, split <= audio.count - 3200, !Task.isCancelled,
+                    marks.count <= 6, checks.indices.contains(argumentSlot),
+                    let tail = checks[tailSlot].embedding(Array(audio.suffix(12800)), encoder: engine)
+                else { return .denied }
+                if audio.count - split < 11200 {
+                    let strength = SpeakerEncoder.score(tail, profile)
+                    guard strength >= 0.54,
+                        let prior = checks[argumentSlot].embedding(Array(audio[max(0,split-19200)..<split]), encoder: engine),
+                        !engine.conflictsWithEnding(Array(audio[split...]), reference: profile, before: prior)
+                    else { return .denied }
+                    if strength < Self.strongerFloor {
+                        // A terminal fricative can move the last 800 ms by a
+                        // decoder frame. Require a strong match one frame
+                        // earlier, independent approval of the entire second
+                        // clause below and agreement at the actual end.
+                        // Never use this for stand-alone speech, a speaker
+                        // restart or a short final word.
+                        guard final, boundaries.handoff == nil, !boundaries.isolateRequest,
+                            marks.count == 1, let mark = marks.first, mark >= 11200,
+                            split >= mark + 11200, audio.count - split >= 9920,
+                            SpeakerEncoder.score(prior, profile) >= Self.strongerFloor,
+                            let edge = checks[PhraseChecks.Probe.edge.slot].embedding(
+                                Array(audio.suffix(11200)), encoder: engine),
+                            SpeakerEncoder.score(edge, profile) >= 0.54,
+                            let earlier = checks[PhraseChecks.Probe.earlier.slot].embedding(
+                                Array(audio.dropLast(1280).suffix(12800)), encoder: engine),
+                            SpeakerEncoder.score(earlier, profile) >= Self.strongerFloor,
+                            SpeakerEncoder.score(earlier, tail) >= 0.70,
+                            SpeakerEncoder.score(edge, tail) >= 0.70
+                        else { return .denied }
+                    }
+                } else {
+                    // The second clause may have enough of the owner in
+                    // its verb to mask a different person supplying the
+                    // rest. When all three parts can stand alone, require
+                    // a strong owner match on the argument or its ending.
+                    let separate = marks.last.map { $0 >= 11200 && split >= $0 + 11200 } ?? false
+                    guard let noun = checks[argumentSlot].embedding(Array(audio[split...]), encoder: engine),
+                        SpeakerEncoder.score(tail, profile) >= 0.54,
+                        SpeakerEncoder.score(noun, profile) >= 0.54,
+                        max(SpeakerEncoder.score(tail, profile), SpeakerEncoder.score(noun, profile)) >= (separate ? Self.strongerFloor : 0.60)
+                    else { return .denied }
+                }
+            }
+            if boundaries.isolateRequest, boundaries.handoff == nil {
+                // A preamble is poor identity evidence and cannot authorize
+                // anything. Require the entire actual request to match
+                // strongly, then verify the verb and object on their own.
+                guard let (request, predicate) = boundaries.isolatedRequest(count: audio.count),
+                    let question = checks[0].embedding(Array(audio[request]), encoder: engine),
+                    let command = checks[1].embedding(Array(audio[predicate]), encoder: engine),
+                    Self.matchesRequest(question, predicate: command, reference: profile) else { return .denied }
+                return .matched
+            }
+            if let gap = boundaries.handoff, !marks.isEmpty || gap < 11200 {
+                // A short opening cannot authenticate the following
+                // words. Test them separately, without left padding.
+                guard gap >= 8000, gap <= audio.count - 11200,
+                    let object = checks[2].embedding(Array(audio[gap..<min(audio.count, gap+19200)]), encoder: engine),
+                    SpeakerEncoder.score(object, profile) >= (marks.isEmpty ? 0.54 : 0.60)
+                else { return .denied }
+                if marks.isEmpty { return .matched }
+            }
+            if let gap = boundaries.handoff, marks.isEmpty {
+                if PhraseVerdict.awaitingTail(gap: gap, samples: audio.count, final: final) {
+                    return .collectingTail
+                }
+                // A switch must not be previewed on a second speaker's
+                // last word. A short ending has no authority of its own,
+                // but it can still contradict the verified whole clip.
+                if gap >= 11200, gap < audio.count, audio.count - gap < 11200 {
+                    guard final,
+                        let first = checks[0].embedding(Array(audio[max(0, gap-19200)..<gap]), encoder: engine),
+                        !engine.conflictsWithEnding(Array(audio[gap...]), reference: profile, before: first)
+                    else { return .denied }
+                    return .matched
+                }
+                guard let (a, b) = boundaries.separatedVoices(count: audio.count),
+                    let left = checks[0].embedding(Array(audio[a]), encoder: engine),
+                    let right = checks[1].embedding(Array(audio[b]), encoder: engine),
+                    Self.sameRequest(before: left, after: right, reference: profile)
+                else { return .denied }
+                return .matched
+            }
             guard let parts = SpokenSections.ranges(audio, marks: marks) else { return .denied }
             func verify(using fast: Accelerators?) -> PhraseVerdict? {
                 var prior: [Float]?
@@ -619,11 +1297,53 @@ import SkyfallVoice
                     guard range.count >= 11200 else { return .denied }
                     let model = fast == nil ? engine : fast?.encoder(for: range.count)
                     let brief = range.count <= 22400 && !(trailingConnector && index == marks.count)
+                    let evidence: PhraseEvidence = boundaries.ordinals.contains(index) ? .request
+                        : brief ? .short : .ordinary
                     guard let model,
                         let v = checks[3 * index].embedding(Array(audio[range]), encoder: model),
                         let pass = Self.phraseMatch(v, reference: profile, previous: prior,
-                            accelerated: fast != nil, evidence: brief ? .short : .ordinary) else { return nil }
+                            accelerated: fast != nil, evidence: evidence) else { return nil }
+                    if index > 0, index == marks.count, let noun = boundaries.directionTarget, let prior {
+                        // A guest saying just “tab” after the owner says
+                        // “the next browser” need not change the embedding
+                        // of the full second. Require the short ending to
+                        // agree independently before any selection.
+                        guard noun > marks[index - 1], noun < audio.count, audio.count >= 3840 else {
+                            return .failure(at: index, marks: marks, samples: audio.count, final: final)
+                        }
+                        let word = Array(audio[min(noun, audio.count - 3840)...])
+                        if word.count < 11200, engine.conflictsWithEnding(word, reference: profile, before: prior) {
+                            return .failure(at: index, marks: marks, samples: audio.count, final: final)
+                        }
+                        // In a longer direction the first speaker can
+                        // dominate even a one-second comparison. Verify
+                        // the most recent standalone window against the
+                        // opening, rather than the overlapping core.
+                        if boundaries.objects.contains(index), audio.count - marks[index - 1] > 16000 {
+                            guard let last = engine.encode(Array(audio.suffix(11200))),
+                                Self.sameRequest(before: prior, after: last, reference: profile) else {
+                                return .failure(at: index, marks: marks, samples: audio.count, final: final)
+                            }
+                        }
+                    }
+                    if let prior, let overlap = boundaries.handoverWindow(parts, at: index) {
+                        let audioEdge = Array(audio[overlap])
+                        var power: Float = 0
+                        vDSP_measqv(audioEdge, 1, &power, vDSP_Length(audioEdge.count))
+                        if !power.isFinite || (power > 0.000002 &&
+                            engine.conflictsWithEnding(audioEdge, reference: profile, before: prior)) {
+                            return .failure(at: index, marks: marks, samples: audio.count, final: final)
+                        }
+                    }
                     if !pass {
+                        if final, fast == nil, index == 0, case .conjunction = boundaries.join,
+                            Self.joinedEvidence(audio, cuts: boundaries, parts: parts, opening: v,
+                                checks: checks, engine: engine, reference: profile) { return .matched }
+                        if final, fast == nil, index == 1, parts.count == 2, let prior,
+                            Self.continuousDirection(audio, cuts: boundaries, before: prior, suffix: v,
+                                engine: engine, reference: profile) {
+                            return .matched
+                        }
                         if final, fast == nil, trailingConnector, index == 1, parts.count == 2,
                             range.count == 11200, let prior,
                             Self.shortConnector(previous: prior, tail: v, reference: profile) {
@@ -661,9 +1381,30 @@ import SkyfallVoice
                         if let target {
                             region = SpokenSections.targetWindow(parts, at: index, word: target)
                         } else {
-                            region = SpokenSections.independentWindow(parts, at: index, mark: marks[index-1])
+                            region = SpokenSections.independentWindow(parts, at: index,
+                                mark: boundaries.questions[index] ?? marks[index-1])
+                        }
+                        // Only a missing (too short) target window can
+                        // take this path. Never override a mismatch or
+                        // borrow the following request to pad the noun.
+                        // Verify the direction as if the utterance ended
+                        // there, then check the next clause as usual.
+                        if region == nil, pass, final, fast == nil, !explicit, !corroborated,
+                            index == 1, parts.count == 3, boundaries.handoff == nil, let before = prior,
+                            let direction = boundaries.interiorDirection, direction.noun == target,
+                            marks[1] > direction.noun + 1280, marks[1] <= audio.count,
+                            let following = checks[6].embedding(Array(audio[parts[2]]), encoder: engine),
+                            SpeakerEncoder.score(following, profile) >= 0.70,
+                            Self.continuousDirection(Array(audio[..<(marks[1] - 1280)]), direction: direction,
+                                next: marks[0], before: before, suffix: v, engine: engine, reference: profile) {
+                            corroborated = true
+                            prior = v
+                            continue
                         }
                         guard let window = region else {
+                            if final, fast == nil, pass, case .qualifier = boundaries.join, let prior,
+                                Self.joinedEvidence(audio, cuts: boundaries, parts: parts, opening: prior,
+                                    checks: checks, engine: engine, reference: profile) { return .matched }
                             return .failure(at: index, marks: marks, samples: audio.count, final: final)
                         }
                         let selected = fast == nil ? engine : fast?.encoder(for: window.count)
@@ -685,7 +1426,20 @@ import SkyfallVoice
                             let coherent = Self.phraseMatch(core, reference: profile, previous: anchor,
                                 accelerated: fast != nil, evidence: evidence)
                         else { return nil }
-                        if !coherent {
+                        if !coherent, final, fast == nil, boundaries.singleObject(at: index), let prior,
+                            window.count >= 12800, marks[0] < window.lowerBound,
+                            SpokenSections.joined(audio, at: marks[0]),
+                            let object = engine.encode(Array(audio[(window.lowerBound+640)..<window.upperBound])),
+                            Self.corroboratesObject(before: prior, phrase: v, isolated: object,
+                                interior: core, reference: profile) {
+                            // Keep the separate check of the very last
+                            // word below. Only one continuous noun phrase
+                            // qualifies, with the full CPU transcript.
+                            corroborated = true
+                        } else if !coherent {
+                            if final, fast == nil, pass, case .question = boundaries.join, let prior,
+                                Self.joinedEvidence(audio, cuts: boundaries, parts: parts, opening: prior,
+                                    checks: checks, engine: engine, reference: profile) { return .matched }
                             // A separate command with strong enrollment
                             // evidence may agree better with the following
                             // full clause. Never use this for a preview,
@@ -700,7 +1454,17 @@ import SkyfallVoice
                             else { return .failure(at: index, marks: marks, samples: audio.count, final: final) }
                             corroborated = true
                         }
-                        if target != nil, paired || index + 1 < parts.count {
+                        if let tail = boundaries.objectTail(window, at: index) {
+                            // “Next browser … tab” can change speakers on
+                            // the final word. The isolated ending must also
+                            // match enrollment and the independent phrase.
+                            guard let last = checks[3 * index + 2].embedding(Array(audio[tail]), encoder: selected),
+                                let same = Self.phraseMatch(last, reference: profile, previous: core,
+                                    accelerated: fast != nil) else { return nil }
+                            guard same, !corroborated || SpeakerEncoder.score(last, profile) >= 0.65 else {
+                                return .failure(at: index, marks: marks, samples: audio.count, final: final)
+                            }
+                        } else if target != nil, paired || index + 1 < parts.count {
                             // The split may be early by a phoneme. Repeat
                             // the name check through the end of its padded
                             // edge so the connector cannot hide a change.
@@ -711,6 +1475,21 @@ import SkyfallVoice
                             guard let last = checks[3 * index + 2].embedding(Array(audio[tail]), encoder: selected),
                                 let consistent = Self.phraseMatch(last, reference: profile, previous: anchor,
                                     accelerated: fast != nil, evidence: evidence) else { return nil }
+                            if !consistent, final, fast == nil, !corroborated,
+                                !explicit, let word = target, window.contains(word),
+                                word < tail.lowerBound, index + 1 < parts.count, let anchor,
+                                boundaries.targets[index-1] == nil,
+                                boundaries.requests.contains(index+1), boundaries.handoff == nil,
+                                let next = checks[3 * (index+1)].embedding(Array(audio[parts[index+1]]), encoder: engine),
+                                let full = engine.encode(Array(audio[word..<end])),
+                                Self.corroboratedName(before: anchor, phrase: v, after: next, core: core,
+                                    name: full, tail: last, reference: profile),
+                                !engine.conflictsWithEnding(Array(audio[(end - 7680)..<end]),
+                                    reference: profile, before: anchor) {
+                                corroborated = true
+                                prior = v
+                                continue
+                            }
                             guard consistent else {
                                 return .failure(at: index, marks: marks, samples: audio.count, final: final)
                             }
@@ -725,7 +1504,7 @@ import SkyfallVoice
             return verify(using: nil) ?? .denied
         }.value
         guard revision == ticket, mode == .active, !Task.isCancelled else { return .denied }
-        if final && verdict != .matched && verdict != .connectorOnly {
+        if final && reporting && verdict != .matched && verdict != .connectorOnly {
             lastMatch = false
             lastCheck = Verdict.inconsistent.summary
             status = Verdict.inconsistent.message(samples: audio.count)
@@ -737,8 +1516,13 @@ import SkyfallVoice
         private let lock = NSLock()
         private var checked: [Int: [Float]] = [:]
         private var lastWindow: (start: Int, audio: [Float])?
+        private let latest: Embedding
         private var profile: [Float] = []
         private weak var owner: SpeakerEncoder?
+
+        init(sharingEnd original: Sections? = nil) {
+            latest = original?.latest ?? Embedding()
+        }
 
         func accepts(_ chunk: [Float], at start: Int, encoder: SpeakerEncoder, reference: [Float]) -> Bool? {
             lock.lock()
@@ -758,7 +1542,8 @@ import SkyfallVoice
                 else { return nil }
                 guard pass else { return false }
             } else {
-                guard let vector = encoder.encode(chunk), SpeakerEncoder.score(vector, reference) >= 0.32
+                let vector = start % 19200 == 0 ? encoder.encode(chunk) : latest.get(chunk, encoder: encoder)
+                guard let vector, SpeakerEncoder.score(vector, reference) >= 0.32
                 else { return false }
             }
             if start % 19200 == 0 && checked.count < 18 { checked[start] = chunk }
@@ -796,11 +1581,16 @@ import SkyfallVoice
         if recovered > 0 { parts.append(recovered..<end) }
         for range in parts {
             let clip = Array(audio[range])
-            let floor: Float = clip.count < 22400 ? 0.54 : 0.49
             guard !Task.isCancelled, let vector = encoder.encode(clip),
                 SpeakerEncoder.score(vector, original) >= VoiceVariations.minimum else { return .reject }
             if let sample, SpeakerEncoder.score(sample, vector) < 0.80 { return .reject }
-            if SpeakerEncoder.score(vector, profile) < floor {
+            let score = SpeakerEncoder.score(vector, profile)
+            // A previously approved variation still has to meet its
+            // original support checks. Newly borderline clips require
+            // explicit review and the higher threshold for their band.
+            let base: Float = clip.count < 22400 ? 0.54 : 0.49
+            let floor = score < base ? base : verificationFloor(samples: clip.count)
+            if score < floor {
                 guard VoiceVariations.eligible(vector, original: original, profile: profile, floor: floor)
                 else { return .reject }
                 if sample == nil { sample = vector }
@@ -830,15 +1620,51 @@ import SkyfallVoice
     // checks. A near miss can still become a strong match as speech grows.
     // Keep window checks running so a real conflict still vetoes the turn.
     nonisolated private static let strongerFloor: Float = 0.70
+
+    /// A switch has already passed ordinary verification and the
+    /// independent preview check. For a short, unmodified name allow the
+    /// CPU scores on both edges to corroborate a clear whole match before
+    /// retiring it. This cannot authorize an action or shorten an endpoint.
+    func confirmedSwitch(_ onset: SpeechOnset, at ticket: Int, windows: WindowChecks,
+        recovered: WindowChecks) -> Bool {
+        if confidentEndpoint(onset, at: ticket, windows: windows, recovered: recovered) { return true }
+        guard mode == .active, revision == ticket, let profile, windows.consistent,
+            !stricterMatch, !Task.isCancelled, onset.prefixCount == 0, onset.releaseCount == 0
+        else { return false }
+        return windows.confirmsShortSwitch(onset.input.samples, reference: profile)
+    }
+
+    func confidentEndpoint(_ onset: SpeechOnset, at ticket: Int, windows: WindowChecks,
+        recovered: WindowChecks) -> Bool {
+        guard mode == .active, revision == ticket, windows.consistent,
+            onset.releaseCount == 0, !Task.isCancelled else { return false }
+        let samples = onset.input.samples
+        if !verifiesSpeaker { return ready && Self.audible(samples) }
+        guard let profile else { return false }
+        if onset.prefixCount > 0 {
+            guard recovered.strongCPU(samples, reference: profile) else { return false }
+            return windows.strongCPU(Array(samples.dropFirst(onset.prefixCount)), reference: profile)
+        }
+        return windows.strongCPU(samples, reference: profile)
+    }
+    /// The lower cutoff detects a conflicting voice during a growing
+    /// utterance. Passing that cutoff is insufficient to authorize work.
+    /// A complete phrase has more evidence than a short app name. Require
+    /// the same confidence used to commit a verified foreground switch.
+    nonisolated static func verificationFloor(samples: Int) -> Float {
+        samples < 22400 ? 0.60 : 0.65
+    }
+
     nonisolated private static func compare(_ score: Float, samples: Int, stricter: Bool,
         accelerated: Bool = false) -> Verdict? {
         let floor: Float = samples < 22400 ? 0.54 : 0.49
+        let required = stricter ? strongerFloor : verificationFloor(samples: samples)
         guard score.isFinite else { return accelerated ? nil : .different }
-        if accelerated && (abs(score - floor) <= 0.02 || (stricter && abs(score - strongerFloor) <= 0.02)) {
+        if accelerated && (abs(score - floor) <= 0.02 || abs(score - required) <= 0.02) {
             return nil
         }
         if score < floor { return .different }
-        return stricter && score < strongerFloor ? .uncertain : .matched
+        return score < required ? .uncertain : .matched
     }
 
     nonisolated private static func wholeVerdict(
@@ -903,13 +1729,18 @@ import SkyfallVoice
     }
 
     func verifiesTail(_ audio: [Float], at ticket: Int, using dedicated: SpeakerEncoder?,
-        accelerated: SpeakerEncoder? = nil, focusContext: [Float]? = nil) async -> Bool {
+        accelerators: Accelerators = .init(), focusContext: [Float]? = nil,
+        requireStrongContext: Bool = false) async -> Bool {
         guard audio.count == 12800, ticket == revision, mode == .active,
-            let engine = dedicated ?? encoder, let profile, !Task.isCancelled else { return false }
-        let stronger = stricterMatch
+            !requireStrongContext || focusContext != nil, !Task.isCancelled else { return false }
+        if !verifiesSpeaker { return ready && Self.audible(audio) }
+        guard let engine = dedicated ?? encoder, let profile else { return false }
+        let stronger = stricterMatch || requireStrongContext
         let match = await Task.detached(priority: .userInitiated) {
             func score(_ clip: [Float], threshold: Float) -> Float {
-                if let fast = accelerated?.encode(clip) {
+                // The tail always fits the short model. The full request
+                // can outgrow it by the time the final word arrives.
+                if let fast = accelerators.encoder(for: clip.count)?.encode(clip) {
                     let value = SpeakerEncoder.score(fast, profile)
                     // Away from the ordinary enrollment threshold the fast
                     // score is also suitable for the stricter preview veto.
@@ -949,13 +1780,18 @@ import SkyfallVoice
     }
 
     struct Accelerators: Sendable {
-        var brief: SpeakerEncoder?
-        var extended: SpeakerEncoder?
+        private var models = [SpeakerEncoder]()
+
+        mutating func add(_ model: SpeakerEncoder) {
+            guard model.acceleratedLimit > 0, !models.contains(where: {
+                $0.acceleratedLimit == model.acceleratedLimit
+            }) else { return }
+            models.append(model)
+            models.sort { $0.acceleratedLimit < $1.acceleratedLimit }
+        }
 
         func encoder(for count: Int) -> SpeakerEncoder? {
-            if let brief, count <= brief.acceleratedLimit { return brief }
-            if let extended, count <= extended.acceleratedLimit { return extended }
-            return nil
+            models.first { count <= $0.acceleratedLimit }
         }
     }
 
@@ -963,7 +1799,8 @@ import SkyfallVoice
     /// lower-precision embedding or a window result into the final cache.
     /// Returning nil always requires a CPU check on the original waveform.
     nonisolated static func progressVerdict(_ audio: [Float], accelerators: Accelerators,
-        reference: [Float], windows: WindowChecks?, stricter: Bool = false) -> Verdict? {
+        reference: [Float], windows: WindowChecks?, stricter: Bool = false,
+        predicted: Bool = false) -> Verdict? {
         guard let accelerator = accelerators.encoder(for: audio.count),
             (11200...320000).contains(audio.count), reference.count == accelerator.dimension,
             let vector = accelerator.encode(audio),
@@ -971,7 +1808,7 @@ import SkyfallVoice
                 stricter: stricter, accelerated: true) else { return nil }
         if whole == .different { return .different }
         if audio.count > 12800 {
-            let edges = windows?.progressEdges ?? EdgeChecks()
+            let edges = (predicted ? windows?.predictedEdges : windows?.progressEdges) ?? EdgeChecks()
             guard let short = accelerators.encoder(for: 12800),
                 let ok = edges.accepts(audio, encoder: short, reference: reference) else { return nil }
             if !ok { return .different }
@@ -980,7 +1817,7 @@ import SkyfallVoice
             let n = 25600
             let last = audio.count - n
             guard let short = accelerators.encoder(for: n) else { return nil }
-            let sections = windows?.progressSections ?? Sections()
+            let sections = (predicted ? windows?.predictedSections : windows?.progressSections) ?? Sections()
             for start in Set(Array(stride(from: 0, through: last, by: 19200)) + [last]).sorted() {
                 guard let pass = sections.accepts(Array(audio[start..<(start + n)]),
                     at: start, encoder: short, reference: reference) else { return nil }
@@ -990,11 +1827,76 @@ import SkyfallVoice
         return whole
     }
 
+    /// Compute the fixed opening and interior comparisons once as audio
+    /// arrives. No recognition, conflict tracking, or authorization here.
+    /// Both the original and extended clips still require the whole voice,
+    /// the moving tail and every window on the actual detector boundaries.
+    func preparePrefix(_ prefix: SpeechSegment, at ticket: Int, using model: SpeakerEncoder,
+        windows: WindowChecks, recovered: WindowChecks, accelerators: Accelerators) -> Task<Void, Never>? {
+        let start = prefix.end - prefix.start - 25600
+        guard revision == ticket, mode == .active, model.acceleratedLimit == 0,
+            windows.consistent, let profile, (0...134400).contains(start), start % 19200 == 0
+        else { return nil }
+        return Task.detached(priority: .utility) {
+            guard !Task.isCancelled else { return }
+            let onset = SpeechOnset(prefix)
+            func prepare(_ clip: [Float], _ checks: WindowChecks) {
+                guard !Task.isCancelled, clip.count >= start + 25600 else { return }
+                if start == 0 { checks.edges.prepareOpening(clip, using: model) }
+                guard !Task.isCancelled else { return }
+                let section = Array(clip[start..<(start + 25600)])
+                guard checks.accepts(section, at: start, encoder: model, reference: profile),
+                    !Task.isCancelled, let fast = accelerators.encoder(for: section.count) else { return }
+                if start == 0, let edge = accelerators.encoder(for: 12800) {
+                    checks.predictedEdges.prepareOpening(clip, using: edge)
+                }
+                guard !Task.isCancelled else { return }
+                _ = checks.predictedSections.accepts(section, at: start, encoder: fast, reference: profile)
+            }
+            if onset.prefixCount > 0 {
+                prepare(Array(onset.input.samples.dropFirst(onset.prefixCount)), windows)
+                prepare(onset.input.samples, recovered)
+            } else {
+                prepare(onset.input.samples, windows)
+            }
+        }
+    }
+
+    /// A speculative transcription may start once the usual progress
+    /// speaker check has succeeded. Always run the CPU preparation too,
+    /// including its independent whole, edge and interior checks. The
+    /// accelerated result can never authorize delivery or enter its cache.
+    func permitsParallelRecognition(_ audio: [Float], at ticket: Int, windows: WindowChecks,
+        accelerators: Accelerators, recovered: Int, onsetWindows: WindowChecks) async -> Bool {
+        guard ticket == revision, mode == .active, let profile, windows.consistent,
+            (0...SpeechOnset.lookback).contains(recovered), audio.count - recovered >= 11200,
+            accelerators.encoder(for: audio.count) != nil else { return false }
+        let stronger = stricterMatch
+        let verdict = await Task.detached(priority: .userInitiated) { () -> Verdict? in
+            // Both the original sound and a restored initial consonant
+            // must pass. Keep the two sets of window offsets independent.
+            if recovered > 0, Self.progressVerdict(Array(audio.dropFirst(recovered)),
+                accelerators: accelerators, reference: profile, windows: windows,
+                stricter: stronger, predicted: true) != .matched { return nil }
+            return Self.progressVerdict(audio, accelerators: accelerators, reference: profile,
+                windows: recovered == 0 ? windows : onsetWindows,
+                stricter: stronger, predicted: true)
+        }.value
+        return verdict == .matched && revision == ticket && mode == .active && !Task.isCancelled
+    }
+
+    // Preserve duration and silence limits independently of identity.
+    nonisolated private static func audible(_ audio: [Float]) -> Bool {
+        guard (11200...496000).contains(audio.count) else { return false }
+        let energy = vDSP.meanSquare(audio)
+        return energy.isFinite && energy > 0.000002
+    }
+
     func authorize(_ audio: [Float], at ticket: Int, progress: Bool = false, windows: WindowChecks? = nil,
-        preparing: Bool = false, windowEncoder: SpeakerEncoder? = nil,
+        preparing: Bool = false, windowEncoder: SpeakerEncoder? = nil, sectionEncoder: SpeakerEncoder? = nil,
         recoveredSamples: Int = 0, releaseSamples: Int = 0, onsetWindows: WindowChecks? = nil,
-        accelerators: Accelerators? = nil) async -> Bool {
-        guard ticket == revision, let encoder, !Task.isCancelled else { return false }
+        accelerators: Accelerators? = nil, continuityEncoder: SpeakerEncoder? = nil, start: Int = 0) async -> Bool {
+        guard ticket == revision, !Task.isCancelled else { return false }
         guard releaseSamples == 0 || (mode == .active && (!progress || preparing)
             && releaseSamples == SpeechOnset.releaseLength && audio.count - releaseSamples >= 11200
             && audio.count <= 320000) else { return false }
@@ -1003,6 +1905,8 @@ import SkyfallVoice
             && (mode == .testing || mode == .active)) else { return false }
         if preparing && !progress { return false }
         if progress && mode != .active { return false }
+        if !verifiesSpeaker { return ready && mode == .active && Self.audible(audio) }
+        guard let encoder else { return false }
         switch mode {
         case .locked, .confirm: return false
         case .enrolling:
@@ -1054,7 +1958,20 @@ import SkyfallVoice
             guard let profile else { return false }
             let live = mode == .active
             let stronger = stricterMatch
-            let rawResult = await Task.detached(priority: .userInitiated) { () -> Verdict in
+            let continuity = windows?.continuity ?? SpeakerContinuity()
+            let grid = SpeakerContinuity.aligned(audio, start: start, origin: windows?.continuityOrigin)
+            let interior: Task<Bool, Never>? = grid.count >= SpeakerContinuity.minimum && audio.count <= 496000
+                ? Task.detached(priority: .userInitiated) {
+                    continuity.check(grid, reference: profile, using: continuityEncoder ?? encoder) {
+                        if recoveredSamples != 0 || releaseSamples != 0 {
+                            let full = windowEncoder ?? encoder
+                            return releaseSamples == 0 && onsetWindows != nil
+                                ? onsetWindows?.embedding(audio, encoder: full) : full.encode(audio)
+                        }
+                        return windows.map { $0.embedding(audio, encoder: encoder) } ?? encoder.encode(audio)
+                    }
+                } : nil
+            var rawResult = await Task.detached(priority: .userInitiated) { () -> Verdict in
                 if progress, !preparing, recoveredSamples == 0, live, let accelerators,
                     let verdict = Self.progressVerdict(audio, accelerators: accelerators, reference: profile,
                         windows: windows, stricter: stronger) {
@@ -1081,6 +1998,19 @@ import SkyfallVoice
                     // even if a short clip crossed a threshold boundary.
                     let core = Array(audio.dropFirst(recoveredSamples))
                     let other = windowEncoder ?? encoder
+                    // The two views share the same closing audio, even
+                    // for a short utterance. Keep its encoder stable from
+                    // preparation through final verification. Otherwise
+                    // the original and recovered checks evict each other.
+                    if live, let sections = sectionEncoder, let windows, let onsetWindows,
+                        sections.acceleratedLimit == 0, audio.count > 12800 {
+                        async let full = Self.parallelVerdict(audio, encoder: other, reference: profile,
+                            windows: onsetWindows, windowEncoder: sections, stricter: stronger)
+                        let raw = await Self.parallelVerdict(core, encoder: encoder, reference: profile,
+                            windows: windows, windowEncoder: sections, stricter: stronger)
+                        let expanded = await full
+                        return raw == .matched ? expanded : raw
+                    }
                     async let expanded = Self.evaluate(audio, encoder: other, reference: profile, windows: onsetWindows,
                         stricter: stronger)
                     let original = Self.evaluate(core, encoder: encoder, reference: profile, windows: windows,
@@ -1089,13 +2019,30 @@ import SkyfallVoice
                     return original == .matched ? whole : original
                 }
                 if live, let windows, let windowEncoder, audio.count > 12800 {
+                    let sections = audio.count >= 25600 ? sectionEncoder ?? windowEncoder : windowEncoder
                     return await Self.parallelVerdict(audio, encoder: encoder, reference: profile,
-                        windows: windows, windowEncoder: windowEncoder, stricter: stronger)
+                        windows: windows, windowEncoder: sections, stricter: stronger)
                 }
                 return live ? Self.liveVerdict(audio, encoder: encoder, reference: profile, windows: windows,
                     stricter: stronger) : Self.evaluate(audio, encoder: encoder, reference: profile, stricter: stronger)
             }.value
+            if await interior?.value == false { rawResult = .inconsistent }
+            if !progress, rawResult == .matched, audio.count - recoveredSamples - releaseSamples >= 22400 {
+                let complete = await Task.detached(priority: .userInitiated) {
+                    let core = audio.dropFirst(recoveredSamples).dropLast(releaseSamples)
+                    // The normal live check splits very long recordings.
+                    // Don't present more than the model limit to an encoder.
+                    let ending = core.count > 320000 ? Array(core.suffix(core.count - core.count / 2 + 12800))
+                        : recoveredSamples + releaseSamples == 0 ? audio : Array(core)
+                    return (windows ?? WindowChecks()).consistentEnd(ending, reference: profile, using: encoder)
+                }.value
+                if !complete { rawResult = .inconsistent }
+            }
             guard revision == ticket, !Task.isCancelled else { return false }
+            if progress, !preparing, rawResult == .matched, let continuityEncoder,
+                windows?.continuityOrigin != nil {
+                continuity.prepare(grid, using: continuityEncoder)
+            }
             // The shorter detector can stop at a hesitation. Its guesses
             // cannot authorize an action or count as a conflicting speaker.
             if preparing { return rawResult == .matched && mode == .active }
@@ -1111,7 +2058,7 @@ import SkyfallVoice
             if progress { return result == .matched && mode == .active }
             dismissMiss()
             var learned = false
-            if !stronger, result == .different, windows?.consistent != false, let original {
+            if !stronger, result == .different || result == .uncertain, windows?.consistent != false, let original {
                 let bank = variations
                 let alternative = await Task.detached(priority: .userInitiated) {
                     Self.reconsider(audio, encoder: encoder, original: original, profile: profile,

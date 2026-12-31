@@ -21,6 +21,9 @@ enum WorkflowTools {
         }
         if let rate = before?.rate, DailyRate.relevant(input) { return rate.calculation(input) }
         var question = OrderedMath.normalized(input)
+        // Strip a terminal courtesy before parsing the divisor. The
+        // entire remaining expression still needs exact operands.
+        question = LocalText.replace(#",? (?:please|thanks|thank you|for me)$"#, question)
         question = LocalText.replace(#" +(?:using|in|with|on) (?:the )?calculator(?: app)?$"#, question)
         question = LocalText.replace(
             #"\b(?:the|this|that|our|its) (?:amount|figure|total|sum|cost|price|difference|answer|value|result|balance|subtotal)\b"#,
@@ -134,7 +137,7 @@ enum WorkflowTools {
                 #"\b(?:meeting|meet|meeting point|gather|assemble|rendezvous|where to go|check in|meetup|meet up)\b"#,
                 query),
             !LocalText.has(
-                #"\b(?:why|how (?:long|early)|summarize|before|after|tasks|assigned|bring|agenda|who|leave|change|old|original|former|previous|instead)\b"#,
+                #"\b(?:why|how (?:long|early)|summarize|before|after|tasks|assigned|bring|agenda|who|leave|change|old|original|former|previous|instead|ends?|finishes|finish|over|duration|until)\b"#,
                 query),
             let answer = appointment(text)
         else { return nil }

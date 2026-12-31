@@ -3,6 +3,27 @@ import Foundation
 /// Copy a uniquely identified source list verbatim. No generated sentence
 /// can be presented as an exact quotation.
 enum GroundedText {
+    static func requestedChecklist(_ text: String) -> Bool {
+        LocalText.has(#"^(?:please )?(?:make|create|prepare|write|draft) (?:me )?(?:an? |the )?(?:new )?checklist$"#,
+            LocalText.folded(text))
+    }
+
+    /// A request for a fresh checklist is not a request to paste the
+    /// previous single answer. Require a unique, complete source list.
+    static func checklist(_ input: DocumentInput) throws -> WorkflowAnswer {
+        guard input.table == nil, input.page == nil, !input.uncertain,
+            let copy = try numberedCopy(input.text, "copy the numbered steps exactly") else {
+            throw RowAnalysis.Problem.clarify("Which list should I use for the checklist?")
+        }
+        let text = copy.reply.text.split(separator: "\n").map {
+            "☐ " + LocalText.replace(#"^\s*[1-9][0-9]?[.)]\s+"#, String($0))
+        }.joined(separator: "\n")
+        guard WorkflowTools.validate(text), Dialogue.safeForMemory(text) else {
+            throw RowAnalysis.Problem.clarify("I couldn’t verify the complete checklist.")
+        }
+        return .init(text, evidence: copy.evidence)
+    }
+
     static func numberedCopy(_ source: String, _ query: String) throws -> WorkflowAnswer? {
         guard LocalText.has(#"\b(?:copy|quote|extract|reproduce|duplicate|put|save)\b"#, query),
             LocalText.has(#"\b(?:numbered|verbatim|word for word|exactly|exact)\b"#, query),

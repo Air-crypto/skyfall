@@ -615,7 +615,7 @@ private struct SettingsPane: View {
         }
         Section("Menu bar") {
             Text(
-                "Skyfall opens paused. Start it in the menu bar for hands-free requests. After five minutes without a verified voice request, the microphone turns off and the models unload."
+                "Skyfall opens paused. After five minutes without a request, the microphone turns off and the models unload. While paused, choose More → Speaker Verification to change who can issue commands."
             )
             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }

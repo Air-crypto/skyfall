@@ -326,6 +326,26 @@ public final class Session {
         return Session(pointer: session!, lib: lib)
     }
 
+    /// Decode a single completion from a request-local, prefilled session.
+    /// The token budget is set on the session before cloning it. The text
+    /// belongs to the responses handle and must be copied before deletion.
+    public func decode() throws -> String {
+        var result: UnsafeMutableRawPointer?
+        try Engine.check(lib.sessionRunDecode(pointer, &result), lib, "litert_lm_session_run_decode")
+        guard let result else { throw SkyfallError("missing decode result") }
+        defer { _ = lib.responsesDelete(result) }
+        var count: UInt = 0
+        try Engine.check(lib.responsesGetNumCandidates(result, &count), lib, "litert_lm_responses_get_num_candidates")
+        guard count == 1 else { throw SkyfallError("expected a single completion") }
+        var text: UnsafePointer<CChar>?
+        try Engine.check(lib.responsesGetResponseTextAt(result, 0, &text), lib,
+                         "litert_lm_responses_get_response_text_at")
+        guard let text, let copy = String(validatingCString: text) else {
+            throw SkyfallError("invalid response text")
+        }
+        return copy
+    }
+
     /// Score every candidate string as the next token after the current KV
     /// state; returns one log-likelihood per candidate that carries a score.
     public func score(targets: [String]) throws -> [Double] {

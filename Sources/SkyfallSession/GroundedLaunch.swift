@@ -2,7 +2,7 @@ import Foundation
 import SkyfallCore
 
 /// Extract a *literal*, unique target before asking for a category. Gemma
-/// sees the speaker's words only. It cannot pick an app from the inventory,
+/// sees the speaker's words and a role hint. It cannot pick an app from the inventory,
 /// correct spelling, invent a site, or nominate a different browser.
 struct GroundedLaunch {
     let kind: SpokenIntent
@@ -23,42 +23,80 @@ struct GroundedLaunch {
     // Only a request frame can remain after taking out the target. Another
     // name, verb, qualifier, time, condition or payload needs the full
     // interpreter. This set carries no per-app or per-site commands.
+    private static let motion: Set<String> = [
+        "open", "opening", "start", "launch", "activate", "switch", "flip", "hop", "jump",
+        "take", "go", "head", "visit", "bring", "show", "toss", "pop", "pull",
+    ]
+    private static let visibility: Set<String> = [
+        "up", "back", "front", "foreground", "screen", "tab", "browser", "homepage", "see",
+        "get", "getting", "look",
+    ]
     private static let frame = Set(("""
         a an the my i d me you we it this that to can could will would please
-        just also really mind like love want need use using do favor favour
-        get getting have having give see show put take bring bringing pull pulling start
-        launch open opening activate go going visit switch move flip hop pop throw
-        up back on in at with via into over out for front forward screen window
-        app application browser site website webpage page tab new fresh separate
+        just also really mind like love want need use using do favor favour help able
+        have having give put bringing pulling going move throw make
+        on in at with via into over out for forward window
+        app application site website webpage page new fresh separate its own
         right now here real quick quickly sec second moment when chance thanks
         of be great helpful nice let s again
-        """).split(whereSeparator: \.isWhitespace).map(String.init))
+        """).split(whereSeparator: \.isWhitespace).map(String.init)).union(motion).union(visibility)
 
-    /// A standalone courtesy at the end of a request. Strip only a
-    /// delimited phrase, never a condition attached to the destination.
+    /// Recognizers often omit a comma. Strip a whole courtesy only at
+    /// the boundary, keeping conditions, deadlines and trailing tasks.
     static func withoutCourtesy(_ words: String) -> String {
-        LocalText.replace(#",\s*(?:if you can|if you could|would you|could you)[.!?]*$"#, words)
+        LocalText.replace(
+            #"(?:,\s*|\s+)(?:if you (?:can|could|would)|would you|could you)[.!?]*$"#, words)
+    }
+
+    static func requestBody(_ raw: String) -> String {
+        let speech = NaturalRequest.withoutFavor(withoutCourtesy(raw))
+        return LocalText.replace(#"^go ahead and "#, speech)
+    }
+
+    private static func lead(_ text: String) -> Bool {
+        guard let first = text.split(separator: " ").first else { return false }
+        return first == "use" || motion.contains(String(first)) || LocalText.has(
+            #"^(?:(?:can|could|will|would) (?:you|i|we)|i (?:want|need|would|could|d)|it (?:would|d) be|please|mind|do me|let s|put|give|get|throw|make)\b"#,
+            text)
+    }
+
+    /// Indirect questions can put a motion verb in the gerund. Recover
+    /// the verb for target detection only. An everyday activity such as
+    /// opening the mail or going home is not evidence of an app switch.
+    /// The classifier still receives the complete original question.
+    private static func detectionText(_ speech: String) -> String? {
+        guard let m = LocalText.match(
+            #"^(?:how about|what about|any chance of|(?:do|would|could) you mind|(?:could|would) you consider) ([a-z]+ing .{2,110})$"#, speech)
+        else { return NaturalRequest.normalize(speech) }
+        let body = NaturalRequest.imperative(m[1])
+        guard LocalText.has(#"^(?:(?:pull|bring) up |switch (?:back |over )?to |launch |activate )"#, body)
+            || (LocalText.has(#"^(?:open|visit|go to|make|get) "#, body)
+                && LocalText.has(#"\b(?:app|application|tab|window|foreground|browser|website|in|using)\b|\bon (?:the |my )?screen\b"#, body))
+            || LocalText.has(#"^open (?!(?:the|a|an) )"#, body)
+        else { return nil }
+        return body
     }
 
     static func extract(_ raw: String) -> GroundedLaunch? {
         guard raw.utf8.count <= 240, !raw.contains(where: \.isNewline) else { return nil }
-        let speech = NaturalRequest.withoutFavor(withoutCourtesy(OwnerRequest.withoutAddress(RequestGate.stripPreamble(raw))))
+        let body = requestBody(OwnerRequest.withoutAddress(RequestGate.stripPreamble(raw)))
+        let speech = LocalText.replace(
+            #",? (?:for (?:a|one) (?:bit|second|sec|moment|minute)|real fast)[.!?]*$"#, body)
         // A question about what the assistant can already see is not
         // permission to bring a different window to the foreground.
         guard !LocalText.has(#"^(?:(?:can|could|would|will) you (?:already |still |now )?(?:see|have|need|want)|(?:can|could) (?:i|we) use)\b"#, speech),
-            !LocalText.has(#"[^a-z0-9 ’'!?,.-]|[.!?]\s|\b(?:if|no|maybe|or|then|and|not|later|instead|never)\b|\b(?:second|moment|chance|time|sec) to\b"#, speech),
+            !LocalText.has(#"[^a-z0-9 ’'!?,.-]|[.!?]\s|\b(?:if|no|maybe|or|then|and|not|later|instead|never)\b|\b(?:second|moment|chance|time|sec) to\b|\b(?:in|at|after) (?:a |one )?(?:moment|sec|second|minute)\b"#, speech),
+            !RequestGate.deferredNavigation(speech),
             ConversationalSpeech.addressedPart(speech) == speech,
             !RequestGate.withdrawsAction(speech) else { return nil }
         // Use the same general request framing as the main interpreter.
         // resolve(_:words:) will still require the unedited literal name.
-        let normalized = NaturalRequest.normalize(speech)
+        guard let normalized = detectionText(speech) else { return nil }
         // "I'd like to see …" becomes "see …". Preserve the request frame
         // when a bare state or perceptual verb would be ambiguous.
-        let request = LocalText.has(#"^(?:see|have) "#, normalized) ? speech : normalized
+        let request = lead(LocalText.folded(normalized)) ? normalized : speech
         let words = LocalText.tokens(request)
-        guard (2...28).contains(words.count),
-            LocalText.has(#"^(?:(?:can|could|will|would) (?:you|i|we)|i (?:want|need|would|could|d)|it (?:would|d) be|please|mind|do me|let s|bring|pull|switch|open|show|put|give|get|take|go|visit|launch|activate|hop|flip|pop|throw)\b"#,
-                words.joined(separator: " ")) else { return nil }
+        guard (2...28).contains(words.count), lead(words.joined(separator: " ")) else { return nil }
         var index = 0
         var app: (name: String, target: AppRef)?
         var site: String?
@@ -94,11 +132,31 @@ struct GroundedLaunch {
                 index += 1
             }
         }
-        guard !Set(rest).isDisjoint(with: ["open", "opening", "up", "back", "front", "get", "getting",
-            "need", "switch", "see", "go", "visit", "take", "bring", "show", "launch", "use",
-            "activate", "screen", "tab", "flip", "hop", "pop"]) else { return nil }
+        let context = Set(rest)
+        // Names can be everyday nouns. "I could use a calculator" and
+        // "I need music" describe a need. For indirect requests require
+        // a direction, display context, or an explicit addressee. A name
+        // cannot supply its own motion verb or display context.
+        let surface = !context.isDisjoint(with: ["screen", "window", "foreground", "front", "tab",
+            "browser", "website", "homepage", "app", "application"])
+        let direction = rest.joined(separator: " ")
+        let use = surface && LocalText.has(#"^(?:please )?use\b"#, direction)
+        let addressed = afterWakePhrase(RequestGate.stripPreamble(raw), nameAlone: true) != nil
+        let motionVerb = !context.isDisjoint(with: motion)
+        guard !LocalText.has(#"\b(?:with (?:me|you)|let me|you to see|take (?:a|an|the) of)\b"#, direction),
+            !context.contains("use") || use,
+            motionVerb || surface || addressed || (site != nil && app != nil)
+                || !context.isDisjoint(with: ["in", "into", "to", "over", "out", "on", "look", "give"])
+                || (context.contains("up") && !context.contains("here"))
+                || LocalText.has(#"\bfor (?:a|one) (?:bit|sec|second|moment|minute)\b"#, body)
+        else { return nil }
+        guard motionVerb || !context.isDisjoint(with: visibility)
+            || use || (site != nil && context.isSuperset(of: ["put", "on"])),
+            !context.contains("make") || context.contains("foreground"),
+            !context.contains("look") || LocalText.has(#"\b(?:have|take|get) a look at\b"#, speech)
+        else { return nil }
         if let site {
-            guard Set(rest).isDisjoint(with: ["app", "application"]) else { return nil }
+            guard context.isDisjoint(with: ["app", "application"]) else { return nil }
             if let app {
                 guard WebsiteRequest.browser(app.name, choices: WebsiteRequest.browsers)?.bundleId == app.target.bundleId
                 else { return nil }
@@ -106,7 +164,8 @@ struct GroundedLaunch {
             return GroundedLaunch(kind: .site, proposal: "WEB|" + site + "|" + (app?.name ?? "DEFAULT"))
         }
         guard let app, app.target.bundleId != "com.apple.finder",
-            Set(rest).isDisjoint(with: ["website", "webpage", "page", "site", "tab", "new", "separate", "fresh"])
+            !context.contains("browser") || WebsiteRequest.browsers.contains(where: { $0.bundleId == app.target.bundleId }),
+            context.isDisjoint(with: ["website", "webpage", "homepage", "page", "site", "tab", "new", "separate", "fresh", "own"])
         else { return nil }
         return GroundedLaunch(kind: .app, proposal: "APP|" + app.name)
     }
@@ -114,6 +173,42 @@ struct GroundedLaunch {
     func resolve(_ label: SpokenIntent?, words: String) -> LocalInterpretation? {
         guard kind == label else { return nil }
         return LocalInterpretation.resolve(proposal, for: words)
+    }
+
+    /// Score the *role* of a name in a single request. For example a
+    /// named browser can be the app to launch or the means of opening
+    /// a site. Require one literal occurrence and a verified binding
+    /// before annotating it. Never change a query or a dispatch payload.
+    func classificationText(_ words: String) -> String {
+        let parts = proposal.components(separatedBy: "|")
+        let name: String
+        switch (kind, parts.count) {
+        case (.app, 2): name = parts[1]
+        case (.site, 3) where parts[2] != "DEFAULT": name = parts[2]
+        default: return words
+        }
+        guard words.utf8.count <= 240, !name.isEmpty,
+            let re = try? NSRegularExpression(
+                pattern: #"\b"# + NSRegularExpression.escapedPattern(for: name) + #"\b"#, options: .caseInsensitive),
+            let match = re.firstMatch(in: words, range: NSRange(words.startIndex..., in: words)),
+            let range = Range(match.range, in: words),
+            re.firstMatch(in: words, range: NSRange(range.upperBound..., in: words)) == nil,
+            resolve(kind, words: words) != nil else { return words }
+        let role = kind == .app ? name + " (desktop application)" : "the browser"
+        return words.replacingCharacters(in: range, with: role)
+    }
+
+    /// A speculative label must be re-bound to the identical verified
+    /// request. Don't give it precedence over an explicit target, scope,
+    /// document or existing action. Never use it inside Finder.
+    static func prepared(_ words: String, label: SpokenIntent?, front: String?) -> LocalInterpretation? {
+        guard let front, !front.isEmpty, front != "com.apple.finder",
+            label == .app || label == .site, !RequestGate.withdrawsAction(words),
+            !OwnerRequest.reportsInstruction(words), !RequestGate.deferredNavigation(words),
+            !LocalNavigation.explicitFile(words), !DialogueFollow.unfinished(words),
+            !SpokenTasks.independent(words), let target = extract(words),
+            target.kind == label, complete(words) else { return nil }
+        return target.resolve(label, words: words)
     }
 
     /// A named destination can finish a sentence that lacks an imperative
@@ -135,7 +230,7 @@ struct GroundedLaunch {
             return true
         }
         return polite || LocalText.has(
-            #"\b(?:up|open|in front|to the front|on (?:my |the )?screen|app|application|browser|website|tab|back|here|right now|real quick|please|thanks|again|for (?:a|one) (?:second|sec|moment))$"#,
+            #"\b(?:up|open|in front|to the (?:front|foreground)|on (?:my |the )?screen|app|application|window|browser|website|homepage|tab|back|here|right now|real (?:quick|fast)|please|thanks|again|for (?:a|one) (?:bit|second|sec|moment|minute))$"#,
             end)
     }
 

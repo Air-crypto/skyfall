@@ -11,13 +11,18 @@ struct PersonalSurface: @unchecked Sendable {
     let title: String
     let pid: Int32
     let key: String
+    private let failedObservation: Bool
     init(_ target: TargetInfo, fixture: Bool = false) {
-        window = fixture ? nil : PersonalCommands.window(target.pid)
         pid = target.pid
-        if let element = window?.element {
-            document = Self.doc(element)
-            title = (PersonalCommands.attr(element, "AXTitle") as? String) ?? target.location ?? ""
+        let focused = fixture ? nil : PersonalCommands.window(target.pid)
+        if let front = focused, let details = Self.details(front.element) {
+            failedObservation = false
+            window = front
+            document = details.document
+            title = details.title ?? target.location ?? ""
         } else {
+            failedObservation = focused != nil
+            window = nil
             document = nil
             title = target.location ?? ""
         }
@@ -26,7 +31,16 @@ struct PersonalSurface: @unchecked Sendable {
             ? "\(target.pid)|\(target.appName)|\(title)|\(document?.absoluteString ?? "")" : ""
     }
     static func doc(_ element: AXUIElement) -> URL? {
-        guard let value = PersonalCommands.attr(element, "AXDocument") else { return nil }
+        documentURL(PersonalCommands.attr(element, "AXDocument"))
+    }
+    /// Read both parts of the window identity together. Each call is a
+    /// new observation, including the one immediately before an action.
+    static func details(_ element: AXUIElement) -> (title: String?, document: URL?)? {
+        guard let fields = axLiveAttributes(element, ["AXDocument", "AXTitle"]) else { return nil }
+        return (fields["AXTitle"] as? String, documentURL(fields["AXDocument"]))
+    }
+    private static func documentURL(_ raw: CFTypeRef?) -> URL? {
+        guard let value = raw else { return nil }
         if let url = value as? URL { return url }
         guard let s = value as? String, !s.isEmpty else { return nil }
         if s.hasPrefix("/") { return URL(fileURLWithPath: s) }
@@ -48,13 +62,13 @@ struct PersonalSurface: @unchecked Sendable {
             == url.standardizedFileURL.resolvingSymlinksInPath().path
     }
     var dialog: Bool {
-        guard let element = window?.element else { return false }
-        if PersonalCommands.attr(element, "AXModal") as? Bool == true { return true }
-        if let sheets = PersonalCommands.attr(element, "AXSheets") as? [AXUIElement], !sheets.isEmpty {
+        guard let element = window?.element else { return failedObservation }
+        guard let fields = axLiveAttributes(element, ["AXModal", "AXSheets", "AXSubrole"]) else { return true }
+        if fields["AXModal"] as? Bool == true { return true }
+        if let sheets = fields["AXSheets"] as? [AXUIElement], !sheets.isEmpty {
             return true
         }
-        return ["AXDialog", "AXSystemDialog", "AXSheet"].contains(
-            PersonalCommands.attr(element, "AXSubrole") as? String ?? "")
+        return ["AXDialog", "AXSystemDialog", "AXSheet"].contains(fields["AXSubrole"] as? String ?? "")
     }
     /// A process-local salted hash, used to drop previous turns when the body changes.
     func scope(_ body: String?) -> String {
@@ -194,6 +208,8 @@ struct PersonalWork: @unchecked Sendable {
         case item(String)
         case view(String)
         case ask(String)
+        case consult(PendingWindowRead)
+        case browser(BrowserRoute.Step)
         case reveal, drafts
         case arithmetic(LocalCalculation, Int)
         case blank
@@ -216,6 +232,36 @@ struct PersonalWork: @unchecked Sendable {
         case view(String)
         case workflow(WorkflowStep)
         case page(PageAction)
+        case browser(changesTab: Bool, reversingEdge: Bool = false)
+
+        // Describe the operation without copying any associated content.
+        // These are ordinary session phases, never instructions for the art.
+        var visualActivity: String {
+            switch self {
+            case .application: return "Switching workspace"
+            case .item: return "Opening a document"
+            case .selection: return "Selecting a file"
+            case .calc: return "Calculating"
+            case .blank: return "Starting a document"
+            case .literal: return "Editing text"
+            case .found: return "Searching a document"
+            case .pdfSelection: return "Reading a selection"
+            case .folder: return "Browsing folders"
+            case .view: return "Changing the view"
+            case .workflow(.show): return "Reviewing sources"
+            case .workflow(.publish(_,let table)): return table ? "Building a table" : "Preparing a document"
+            case .workflow(.resume): return "Returning to work"
+            case .workflow(.reveal): return "Locating the result"
+            case .browser(let tab,_): return tab ? "Changing tabs" : "Reading a page"
+            case .page(let page):
+                switch page.command {
+                case .link, .chosen, .back: return "Navigating a site"
+                case .expand: return "Exploring details"
+                case .option, .radio: return "Choosing an option"
+                case .fill: return "Filling a form"
+                }
+            }
+        }
     }
     var bridge: WorkflowBridge?
     var webEdits = [PageAction]()
@@ -233,6 +279,9 @@ struct PersonalWork: @unchecked Sendable {
     var inlineSelection: DocumentNavigation.InlineSelection?
     var windows: [WindowReference] = []
     var pendingRead: PendingWindowRead?
+    var consultEpoch: Int?
+    var collected = [(PendingWindowRead, String)]()
+    var visit: BrowserRoute.Visit?
     init(_ steps: [Step]) { self.queue = steps }
 }
 

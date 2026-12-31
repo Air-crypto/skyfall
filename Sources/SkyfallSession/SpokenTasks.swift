@@ -15,36 +15,75 @@ struct SpokenTasks {
     // A conjunction can arrive one decode before the next verb. Never
     // promote a noun, a pause, guessed punctuation or an ASR prefix alone.
     private static let transition = try! NSRegularExpression(
-        pattern: #"(?:[,.!? ]+\b(?:and then|then|next|(?:and )?after that|(?:and )?(?:finally|lastly|once that(?:['’]s| is) done|when you(?:['’]re| are) done)|and|also)\b[,.!? ]+|[,.!?]\s+)(?:(?:um+|uh+|er+)[,. ]+)*(?=(?:(?:please|also|now|um+|uh+|ah+|erm+|(?:can|could|would|will) you)[, ]+)*(?:open|launch|switch|activate|visit|browse|navigate|pull|bring|show|go|head (?:back|over) to|take me|calculate|compute|evaluate|work out|tell me (?:what|how|who|when|where|which)|read out the total|what|who|when(?! you(?:['’]re| are) done)|which|where|how|stop|cancel|select|highlight|find the|search|look up|mind (?:searching|looking up))\b)|[,.!? ]+(?:and then|then|next|finally|lastly|and)[,.!? ]*$|[,.!? ]+(?:for me|and)[,.!? ]+(?=while\b)"#,
+        pattern: #"(?:[,.!? ]+\b(?:and then|then|next|(?:and )?after that|(?:and )?(?:finally|lastly|once that(?:['’]s| is) done|when you(?:['’]re| are) done)|and|also)\b[,.!? ]+|[,.!?]\s+)(?:(?:um+|uh+|er+)[,. ]+)*(?=(?:(?:please|also|now|just|let['’]s|um+|uh+|ah+|erm+|(?:can|could|would|will) you|(?:can|could) we(?= (?:please )?go to ))[, ]+)*(?:open|launch|switch|activate|visit|browse|navigate|pull|bring|show|go|head (?:back|over) to|take me|calculate|compute|evaluate|work out|tell me (?:what|how|who|when|where|which)|read out the total|what|who|when(?! you(?:['’]re| are) done)|which|where|how|stop|cancel|select|highlight|find the|search|look up|mind (?:searching|looking up))\b)|[,.!? ]+(?:and then|then|next|finally|lastly|and)[,.!? ]*$|[,.!? ]+(?:for me|and)[,.!? ]+(?=while\b)"#,
         options: .caseInsensitive)
     private static func launch(_ words: String, followedBy next: String) -> Bool {
         guard independent(words), ConversationalSpeech.addressedPart(words) == words,
+            // The next two partials can say "... when" and "... when I"
+            // before the decoder can establish "when I get back". They
+            // cannot authorize a launch ahead of that condition.
+            !LocalText.has(#"^(?:(?:and|then|now|please|uh+|um+)[,. ]+)*(?:when|whenever|while|once|until|unless|if|after|before|as soon as)\b"#, next),
             !LocalText.has(#"\b(?:but|when|while|only|unless|tomorrow|maybe|might|or|instead|first|later|before|after|actually|quote|quoted|say|said|named|called|history|private|incognito)\b"#, words)
         else { return false }
         let cleaned = NaturalRequest.normalize(words)
         if WindowRole.request(cleaned) != nil || NamedWindow.preview(words) != nil { return true }
-        if let app = PersonalIntent.app(cleaned) { return app.bundleId != "com.apple.finder" }
-        // With no named browser, an apparent "and" could still be "in".
-        // Require the start of an actual search on the named site then.
-        if !LocalText.has(#"^search\b"#, LocalText.request(cleaned)),
-            case .open(let site) = WebsiteRequest.parse(cleaned),
-            site.browserID != nil || LocalText.has(#"^(?:search for|look up)\b"#, next),
-            let url = URL(string: site.url), SearchProvider.current(url) != nil { return true }
+        // With no named browser "and" may still become "in". A search
+        // verb alone cannot establish the browser or who supplied the
+        // query. Prepare the plan but keep that visit and search together.
+        if case .open(let site) = WebsiteRequest.parse(cleaned) {
+            guard !LocalText.has(#"^search\b"#, LocalText.request(cleaned)),
+                site.browserID != nil, let url = URL(string: site.url) else { return false }
+            return SearchProvider.current(url) != nil
+        }
+        if let app = PersonalIntent.app(cleaned) {
+            // An app alone does not identify a search provider. Committing
+            // its launch here can leave a dependent query with no safe
+            // interpretation at the end of the turn. Keep the full request
+            // for the planner. Explicit site visits still bind as usual.
+            if WebsiteRequest.browsers.contains(where:{ $0.bundleId == app.bundleId }),
+               next.isEmpty || LocalText.has(#"^(?:(?:please|also|now|just|let['’]?s|um+|uh+|ah+|erm+|(?:can|could|would|will) you)[,. ]+)*(?:find|search|look (?:up|for)|mind (?:searching|looking up))\b"#,next) {
+                return false
+            }
+            return app.bundleId != "com.apple.finder"
+        }
         return false
     }
     private static let boundary = try! NSRegularExpression(
-        pattern: #"(?:\s*,?\s+\b(?:and then|then|next|(?:and )?after that|(?:and )?(?:finally|lastly|once that(?:['’]s| is) done|when you(?:['’]re| are) done)|and|also)\b,?\s+|[,.!?]\s+)(?=(?:(?:please|also|now|um+|uh+|ah+|erm+|can you|could you|would you)[, ]+)*(?:open|launch|switch|activate|visit|browse|navigate|pull|bring|show|go|head (?:back|over) to|take me|calculate|compute|evaluate|work out|tell me (?:what|how|who|when|where|which)|read out the total|what|who|when(?! you(?:['’]re| are) done)|which|where|how|stop|cancel)\b)"#,
+        pattern: #"(?:\s*,?\s+\b(?:and then|then|next|(?:and )?after that|(?:and )?(?:finally|lastly|once that(?:['’]s| is) done|when you(?:['’]re| are) done)|and|also)\b,?\s+|[,.!?]\s+)(?=(?:(?:please|also|now|um+|uh+|ah+|erm+|can you|could you|would you|(?:can|could) we(?= (?:please )?go to ))[, ]+)*(?:open|launch|switch|activate|visit|browse|navigate|pull|bring|show|go|head (?:back|over) to|take me|calculate|compute|evaluate|work out|tell me (?:what|how|who|when|where|which)|read out the total|what|who|when(?! you(?:['’]re| are) done)|which|where|how|stop|cancel)\b)"#,
         options: .caseInsensitive)
 
     // The general fragment detector expects a UI action verb. An explicit
     // calculation with every operand supplied is already a complete request.
     static func completeArithmetic(_ words: String) -> Bool {
         guard words.count < 300,
-            LocalText.has(#"^(?:calculate|compute|evaluate|work out|tell me what|what(?: is|['’]s)?|how much is)\s+"#, words),
+            LocalText.has(#"^(?:calculate|compute|evaluate|work out|multiply|divide|add|subtract|double|triple|halve|(?:(?:tell|give) me,? )?(?:what(?: is|'s)?|how much is))\s+"#,
+                LocalText.request(words)),
             !DialogueFollow.unfinished(words), !OwnerRequest.sayingToSomeoneElse(words),
             case .plan(let math) = LocalCalculation.parse(words)
         else { return false }
         return !math.usesPrevious && !math.steps.isEmpty && math.value != nil
+    }
+
+    /// The grammar used for editing also flags questions without an
+    /// imperative as fragments. A whole, permitted query understood by
+    /// a reader already has an object. It doesn't need a second timeout.
+    static func completeReading(_ text: String, previous: VisibleTotal.Context?) -> Bool {
+        guard text.utf8.count <= 225, !text.contains(where: \.isNewline),
+            text.hasSuffix("?") || text.hasSuffix("."), !DialogueFollow.unfinished(text),
+            !RequestGate.withdrawsAction(text), !OwnerRequest.reportsInstruction(text),
+            !RequestGate.deferredNavigation(text), !OwnerRequest.sayingToSomeoneElse(text),
+            ConversationalSpeech.addressedPart(text) == text else { return false }
+        if VisibleTotal.followUp(text, context: previous) != nil { return true }
+        guard WindowQuestion.permitted(text) else { return false }
+        if VisibleTotal.parse(text) != nil || VisibleColumn(text) != nil { return true }
+        if LabelAnswer.subjectQuestion(text) != nil, !LabelAnswer.compoundQuestion(text) { return true }
+        // A complete label reader can also understand indirect wording.
+        // Use the very same grammar as the preview. Waiting another join
+        // window here can expire both independently verified readings.
+        if SpokenEndpoint.visibleQuestion(text), let field = VisibleField(text),
+            field.labels.count == 1 { return true }
+        return LocalText.has(#"\b(?:about|what|read|give|contact|who|which|where|when|and the|how many|how much|check the|tell me|show me)\b"#,
+            text) && LabelAnswer.fields(text) != nil
     }
 
     /// A complete, read-only question needs no additional fragment timer.
@@ -100,6 +139,24 @@ struct SpokenTasks {
         return false
     }
 
+    /// A delivered website may already be loading while the speaker
+    /// finishes a search. Time that trailing request only if the full
+    /// ledger yields one identical, independently bound query. Checking
+    /// a copy avoids queueing, consuming or replaying either operation.
+    func confirmsSiteContinuation(_ text: String) -> Bool {
+        guard livePrefix, !stopped, committed.count == 1, let first = committed.first,
+            case .open(let site) = WebsiteRequest.parse(first), let browser = site.browserID,
+            let address = URL(string: site.url), let provider = SearchProvider.current(address),
+            case .search(let request) = SiteSearch.parse(text), !request.requiresHandoff,
+            request.browserID == browser, request.provider == provider
+        else { return false }
+        var copy = self
+        guard let next = copy.consume(text, final: true, live: true, mayResume: true),
+            next.count == 1, let only = next.first,
+            SiteSearch.parse(only) == .search(request) else { return false }
+        return true
+    }
+
     // The provider, browser and literal query must be present together
     // in the final verified waveform to use the named-search route.
     // A launch receipt alone can never supply a missing destination.
@@ -119,6 +176,56 @@ struct SpokenTasks {
             return grouped + trailing
         }
         return [first] + trailing
+    }
+
+    /// Use all the words of a finished browser → site → search request.
+    /// Recheck the prefix even if focus has already moved. Send a single
+    /// explicit visit or search so the default browser cannot take over.
+    func browserVisit(_ text: String) -> String? {
+        guard committed.count <= 1, text.utf8.count <= 720,
+            LocalText.has(#"[,?!.] | (?:then|next|and|also) "#, text),
+            LocalText.has(#"\b(?:open|go|visit|navigate|bring|pull|take)\b"#, text),
+            !RequestGate.withdrawsAction(text), !OwnerRequest.sayingToSomeoneElse(text),
+            !LocalText.has(#"[\x00-\x1f\x7f|"“”;:/\\@]|\b(?:or|if|not|unless|until|after|before|later|stop|instead|actually|cancel|wait|never|don['’]t|private|incognito)\b"#, text),
+            ConversationalSpeech.addressedPart(text) == text else { return nil }
+        let content = SiteSearch.publicMaterial(text)
+        var clauses = Self.parts(content?.route ?? text, live: true)
+        guard (2...4).contains(clauses.count) else { return nil }
+        if let sent = committed.first {
+            let key = clauses[0].lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " \n,.?!"))
+            // The full waveform can add a comma at a hesitation between
+            // the launch verb and the browser. Every word must be the
+            // same, including the app already sent to the executor.
+            if key != sent, LocalText.replace(#"\b(open|launch|activate), "#, key, "$1 ") == sent {
+                clauses[0] = sent
+            } else if key != sent && !Self.sameProgram(key, committed: sent) { return nil }
+        }
+        if let content {
+            // No app lookup or visit is authorized by the noun phrase.
+            // Verify a browser and a supported website in the same turn
+            // and reparse the literal words with both destinations bound.
+            guard clauses.count == 2, Self.independent(clauses[0]),
+                let app = PersonalIntent.app(NaturalRequest.normalize(clauses[0])),
+                WebsiteRequest.browsers.contains(where:{ $0.bundleId == app.bundleId }),
+                let visit = WebsiteRequest.visit(clauses[1],after:"open "+app.name),
+                let group = Self.sequence([visit,"search for "+content.words]), group.count == 1,
+                case .search(let request) = SiteSearch.parse(group[0]),
+                request.browserID == app.bundleId, request.provider != nil,
+                !request.requiresHandoff, !request.hasResultInstruction,
+                request.query.utf8.elementsEqual(content.words.utf8) else { return nil }
+            return group[0]
+        }
+        guard Self.independent(clauses[0]),
+            let visit = WebsiteRequest.visit(clauses[1], after: clauses[0]),
+            Self.independent(visit) else { return nil }
+        if clauses.count == 2 { return visit }
+        guard let group = Self.sequence([visit, clauses[2]]), group.count == 1,
+            case .search(var search) = SiteSearch.parse(group[0]) else { return nil }
+        if clauses.count == 3 { return group[0] }
+        guard DocumentInput.asksForPageTitle(clauses[3]) else { return nil }
+        let full = group[0] + " and then " + clauses[3]
+        search.readTitle = true
+        return SiteSearch.parse(full) == .search(search) ? full : nil
     }
 
     // When the final transcript beats the partials, resolve an explicit
@@ -244,6 +351,31 @@ struct SpokenTasks {
         prior == previous || corroboratedReturn ? followingApp : nil
     }
 
+    /// Match a full-quality reading against the *existing* ledger. A
+    /// provisional switch can account for the very last item only. There
+    /// may be no skipped, extra, edited or unbound steps in the reading.
+    func accountsForSwitches(_ text: String, count: Int, preview: AppRef?, last: AppRef?) -> Bool {
+        guard livePrefix, !stopped, (2...6).contains(count), !committed.isEmpty,
+            count == committed.count + (preview == nil ? 0 : 1), text.utf8.count < 420,
+            !RequestGate.isStop(text), !RequestGate.withdrawsAction(text),
+            !RequestGate.deferredNavigation(text), !OwnerRequest.sayingToSomeoneElse(text),
+            !OwnerRequest.reportsInstruction(text), ConversationalSpeech.addressedPart(text) == text,
+            let commands = Self.onlyApps(Self.parts(text, live: true)), commands.count == count,
+            let latest = committed.last, let last, ReversibleFocus.candidate(latest) == last
+        else { return false }
+        for (issued, clause) in zip(committed, commands) {
+            let words = clause.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " \n,.?!"))
+            guard issued == words || Self.sameProgram(words, committed: issued) else { return false }
+        }
+        var copy = self
+        guard let remaining = copy.consume(text, final: true, live: true, mayResume: true) else { return false }
+        if let preview {
+            return remaining.count == 1 && ReversibleFocus.candidate(remaining[0]) == preview
+                && commands.last.flatMap(ReversibleFocus.candidate) == preview
+        }
+        return remaining.isEmpty
+    }
+
     /// A partial "now" can sound like "no" on any step. Freeze only the
     /// exact switch already on screen, and only after the same prefix.
     func unfinishedNo(_ text: String, to destination: String) -> Bool {
@@ -344,16 +476,20 @@ struct SpokenTasks {
         return LocalText.has(#"^(?:th|the|that|ne|nex|now|an?)$"#, fragment)
     }
 
-    // Reconcile a delayed "app" noun and a "now" that shifted across
-    // punctuation. Only equivalence of committed switches is at issue.
-    // The actual command and both whole destinations remain explicit.
+    // A later reading may change the spacing of an app's name, add
+    // an "app" noun or move a "now" across punctuation. Reconcile only
+    // switches already issued, with two independently resolved targets.
     private static func sameProgram(_ revised: String, committed: String) -> Bool {
         let suffix = #" (?:app|application)$"#
-        guard LocalText.has(suffix, revised) || LocalText.has(suffix, committed)
-            || revised.hasPrefix("now ") || committed.hasPrefix("now ") else { return false }
+        guard revised.utf8.count < 180, committed.utf8.count < 180 else { return false }
         let first = LocalText.replace(#"^now "#, committed)
         let last = LocalText.replace(#"^now "#, revised)
-        guard LocalText.replace(suffix, first) == LocalText.replace(suffix, last),
+        func spelling(_ words: String) -> String {
+            let full = LocalText.replace(suffix, words)
+            let verb = LocalText.replace(#"^(pull|bring)-up "#, full, "$1 up ")
+            return verb.replacingOccurrences(of: " ", with: "")
+        }
+        guard spelling(first) == spelling(last),
             let before = ReversibleFocus.candidate(committed), before.bundleId != "com.apple.finder",
             ReversibleFocus.candidate(revised)?.bundleId == before.bundleId,
             PersonalIntent.independentApp(NaturalRequest.normalize(last))?.bundleId == before.bundleId,
@@ -373,13 +509,21 @@ struct SpokenTasks {
     // Only two explicit app switches supply one. Leave other timing, literal
     // payloads, and references to earlier turns for the normal planner.
     private static func command(_ words: String, following prefix: [String]) -> String {
+        // The transition can land at the start of a new audio segment.
+        // Keep its explicit verb and object when both readings identify
+        // exactly the same application. A bare object still needs a cursor.
+        if prefix.isEmpty, let head = LocalText.match(#"^and then[, ]+(.{2,152})$"#, words),
+            let target = ReversibleFocus.candidate(head[1]), ReversibleFocus.candidate(words) == target {
+            return head[1]
+        }
         // “Show me my …” after an established app switch can be a
         // second switch. Require a whole installed name and a chain of
         // independently reversible apps. A file or a question is not one.
         if !prefix.isEmpty, let request = LocalText.match(
-            #"^(?:(?:now|please|uh+|um+|could you|can you|would you)[,. ]+){0,4}show me (?:my |the )?([a-z0-9 ]{2,60}?)(?:,? please)?[.!?]*$"#, words),
+            #"^(?:(?:now|please|uh+|um+|ok(?:ay)?)[,. ]+){0,3}(?:(?:(?:could|can|would) you )?show me|(?:can|could) we (?:please )?go to) (?:my |the )?([a-z0-9 ]{2,60}?)(?: app| application)?(?:,? please)?[.!?]*$"#, words),
             let app = ReversibleFocus.candidate("open " + request[1]),
             LocalText.folded(app.name) == LocalText.folded(request[1]),
+            !LocalText.has(#"\bwe (?:please )?go\b"#, words) || WebsiteRequest.home(LocalText.folded(request[1])) == nil,
             prefix.allSatisfy({ ReversibleFocus.candidate($0) != nil }) {
             return "open " + app.name
         }
@@ -415,6 +559,40 @@ struct SpokenTasks {
         return core
     }
 
+    /// If the final reading is the first to resolve every destination,
+    /// try the same transitions that were available on progress readings.
+    /// Only accept independent switches. Keep ambiguous and compound
+    /// requests intact for ordinary planning.
+    private static func onlyApps(_ pieces: [String], following first: String? = nil) -> [String]? {
+        var resolved = [String]()
+        var last = first.flatMap(ReversibleFocus.candidate)?.bundleId
+        for piece in pieces {
+            let words = command(piece, following: resolved.isEmpty ? first.map { [$0] } ?? [] : resolved)
+            guard independent(words), let app = ReversibleFocus.candidate(words),
+                app.bundleId != last, app.bundleId != "com.apple.finder",
+                NamedWindow.preview(words) == nil, WindowRole.request(words) == nil,
+                case .unrelated = WebsiteRequest.parse(NaturalRequest.normalize(words))
+            else { return nil }
+            last = app.bundleId
+            resolved.append(words)
+        }
+        return resolved
+    }
+
+    /// Restore the same context that command(_:following:) would have
+    /// seen if a detector pause had not separated two switches. The
+    /// caller requires the actual previous window and a contiguous turn.
+    static func resumedApps(_ raw: String, following app: AppRef) -> [String]? {
+        guard raw.utf8.count <= 420, !raw.contains(where: \.isNewline),
+            LocalText.has(#"^(?:can|could) we (?:please )?go to "#, raw),
+            !LocalText.has(#"["“”|;:]|\b(?:if|unless|or|but|later|maybe|actually|never|wait|instead|stop|cancel|not|no|tomorrow|before|after|said|told|asked|when|while|once|folder|file|private|account)\b"#, raw),
+            !RequestGate.withdrawsAction(raw), !RequestGate.deferredNavigation(raw),
+            !OwnerRequest.reportsInstruction(raw), ConversationalSpeech.addressedPart(raw) == raw,
+            ReversibleFocus.candidate("open " + app.name) == app, app.bundleId != "com.apple.finder"
+        else { return nil }
+        return onlyApps(parts(raw, live: true), following: "open " + app.name)
+    }
+
     private static func parts(_ text: String, live: Bool, spoken: Bool = false) -> [String] {
         if live || spoken, let requests = SpeechPlan.sentences(text) { return requests }
         // ASR often punctuates an acknowledgement as a separate
@@ -431,9 +609,13 @@ struct SpokenTasks {
         for match in ranges {
             guard let range = Range(match.range, in: text) else { return [text] }
             var part = String(text[start..<range.lowerBound])
+            // In a new segment beginning "And then open …", do not
+            // split the very first "And" into a nonexistent command.
+            if start == text.startIndex, part.lowercased() == "and",
+                LocalText.has(#"^and then[, ]+"#, text) { continue }
             if live, let bridge = LocalText.match(#"^(.{2,160}?)[,.!? ]+ok(?:ay)?$"#, part),
                 ReversibleFocus.candidate(bridge[1]) != nil,
-                LocalText.has(#"^(?:(?:can|could|would) you )?(?:switch|go|take|bring|open|pull|launch)\b"#,
+                LocalText.has(#"^(?:(?:can|could|would) you )?(?:switch|go|take|bring|open|pull|launch|show me)\b"#,
                     String(text[range.upperBound...])) {
                 part = bridge[1]
             }
@@ -478,6 +660,13 @@ struct SpokenTasks {
 
     mutating func consume(_ text: String, final: Bool, live: Bool = false, mayResume: Bool = false,
         returnReading: ReturnReading? = nil) -> [String]? {
+        LocalText.withAnalysis {
+            parse(text, final: final, live: live, mayResume: mayResume, returnReading: returnReading)
+        }
+    }
+
+    private mutating func parse(_ text: String, final: Bool, live: Bool, mayResume: Bool,
+        returnReading: ReturnReading?) -> [String]? {
         corroboratedReturn = false
         if stopped { return [] }
         questionAfterWindow = nil
@@ -495,9 +684,44 @@ struct SpokenTasks {
         }
         if live, RequestGate.deferredNavigation(framed) {
             discardHypothesis()
+            // A condition on the last switch may arrive after an earlier
+            // switch has completed. Retain only enough evidence to
+            // withdraw that pending switch, never to nominate a new one.
+            if livePrefix, !committed.isEmpty, !final {
+                let commands = Self.parts(framed, live: true)
+                if commands.count == committed.count + 1, let last = commands.last,
+                    RequestGate.deferredNavigation(last), committed.indices.allSatisfy({ i in
+                        Self.command(commands[i], following: Array(committed.prefix(i)))
+                            .lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " \n,.?!")) == committed[i]
+                    }) { previous = committed + [last.lowercased()] }
+            }
             // Keep the entire condition for the front end. Never enqueue
             // a later clause detached from the scope of the condition.
             return final && committed.isEmpty ? [text] : []
+        }
+        // Keep a series of independent document questions intact. The
+        // executor has to bind every source before it can read the first.
+        if live, final, let visits = WindowSurvey(framed) {
+            if committed.isEmpty { return [framed] }
+            guard livePrefix, committed.count == 1, let role = visits.following(committed[0])
+            else { return nil }
+            questionAfterWindow = role
+            return [framed]
+        }
+        if live, final, committed.isEmpty, BrowserRoute(framed) != nil {
+            return [framed]
+        }
+        // The recognizer may join a request for multiple fields to
+        // the opening verb. Use the same guarded reading as the normal
+        // single-turn parser. Never replay the committed activation.
+        if live, final, livePrefix, committed.count == 1, let read = WindowQuestion.parse(framed),
+            let command = read.switchWords,
+            command.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " \n,.?!")) == committed[0],
+            !WindowQuestion.specifiesSource(read.question), WindowQuestion.permitted(read.question),
+            !RequestGate.withdrawsAction(framed), !RequestGate.isStop(framed),
+            !OwnerRequest.sayingToSomeoneElse(framed), ConversationalSpeech.addressedPart(framed) == framed {
+            questionAfterWindow = read.role
+            return [read.question]
         }
         if live, final, committed.isEmpty, let app = TurnRefinement.correctedApp(framed) {
             return [app]
@@ -516,6 +740,20 @@ struct SpokenTasks {
         previousQuestion = fast && mayResume && committed.isEmpty
             ? ConversationalSpeech.questionEvidence(framed, previous: previousQuestion) : nil
         if final, committed.isEmpty, let resumed { return resumed }
+        if live, final, let visit = browserVisit(framed) { return [visit] }
+        // The last question refers to the landing page, not whichever
+        // tab was in front while the search was being spoken. Give one
+        // verified job both parts. A site opened during speech must agree
+        // with the final site and the explicitly selected browser.
+        if live, final, committed.count <= 1, LocalText.has(#"\b(?:tab|page|website|webpage)\b"#, framed),
+            case .search(let search) = SiteSearch.parse(framed), search.readTitle {
+            if let first = committed.first {
+                guard case .open(let site) = WebsiteRequest.parse(first), let browser = site.browserID,
+                    let url = URL(string: site.url), let provider = SearchProvider.current(url),
+                    provider == search.provider, browser == search.browserID else { return nil }
+            }
+            return [framed]
+        }
         if live, final, committed.count == 1, let previous = committed.first,
             let pair = SiteSearch.referencedFind(framed),
             case .open(let site) = WebsiteRequest.parse(previous), site.browserID != nil,
@@ -562,7 +800,15 @@ struct SpokenTasks {
             return steps
         }
         let continuedWindows = livePrefix || mayResume ? proposed : nil
-        let parts = (continuedWindows ?? resumed ?? Self.parts(framed, live: fast || livePrefix, spoken: live))
+        let split = continuedWindows ?? resumed ?? Self.parts(framed, live: fast || livePrefix, spoken: live)
+        if live && final && committed.isEmpty && continuedWindows == nil && resumed == nil,
+            framed.utf8.count <= 680, LocalText.has(#"[.,?!] +"#, framed),
+            !RequestGate.withdrawsAction(framed), !OwnerRequest.sayingToSomeoneElse(framed),
+            ConversationalSpeech.addressedPart(framed) == framed {
+            let spoken = Self.parts(framed, live: true)
+            if spoken.count > 1, spoken != split, let resolved = Self.onlyApps(spoken) { return resolved }
+        }
+        let parts = split
             .reduce(into: [String]()) { parts, raw in
             let current = live || livePrefix ? Self.command(raw, following: parts) : raw
             if let last = parts.last, LocalText.request(last) == LocalText.request(current),
@@ -646,6 +892,10 @@ struct SpokenTasks {
         // the already revocable on-screen preview may still be showing.
         if fast, rest.count == 2, rest.last == "",
             LocalText.has(#"\band[.?!, ]*$"#, String(framed.suffix(12))) { return [] }
+        // The unresolved site must never launch in the default browser
+        // during a following query. Wait for the complete, bound route.
+        if fast, committed.count == 1, let launch = committed.first,
+            let clause = rest.first, WebsiteRequest.visit(clause, after: launch) != nil { return [] }
         let repeated = fast && mayResume && committed.isEmpty
             && returnReading?.confirmed == true && resumed == returnReading?.pair
         if fast, rest.count >= 2, let first = rest.first,
@@ -695,6 +945,8 @@ struct VoiceTaskQueue {
         let generation: UInt64
         let dependency: ConversationalSpeech.Continuation?
         let followsLaunch: Bool
+        let browserParent: BrowserPlan.Parent?
+        let plan: BrowserPlan.Preview?
     }
     private(set) var entries = [Entry]()
     private(set) var generation: UInt64 = 0
@@ -704,16 +956,24 @@ struct VoiceTaskQueue {
         entries.removeAll()
     }
     mutating func append(_ words: String, at: ContinuousClock.Instant,
-        dependency: ConversationalSpeech.Continuation? = nil, followsLaunch: Bool = false) -> Bool {
+        dependency: ConversationalSpeech.Continuation? = nil, followsLaunch: Bool = false,
+        browserParent: BrowserPlan.Parent? = nil, plan: BrowserPlan.Preview? = nil) -> Bool {
         // Bound *outstanding bytes*, not the number of turns in a workflow.
         guard !words.isEmpty, words.utf8.count <= 4096,
             entries.reduce(words.utf8.count, { $0 + $1.words.utf8.count }) <= 32_768 else { return false }
         if followsLaunch && (!entries.isEmpty || dependency != nil) { return false }
+        if let browserParent {
+            guard followsLaunch, !browserParent.id.isEmpty, browserParent.kind != .independent else { return false }
+        }
         if let dependency, let last = entries.last {
             guard dependency == .source && last.dependency == .note else { return false }
         }
+        // Dependent commands must be reinterpreted against the completed
+        // step. Only an exact, independent final can keep speculative work.
+        let keep = dependency == nil && !followsLaunch && plan?.epoch == generation
+            && plan?.transcript.utf8.elementsEqual(words.utf8) == true
         entries.append(Entry(words: words, at: at, generation: generation, dependency: dependency,
-            followsLaunch: followsLaunch))
+            followsLaunch: followsLaunch, browserParent: browserParent, plan: keep ? plan : nil))
         return true
     }
     mutating func next(at now: ContinuousClock.Instant) -> Entry? {

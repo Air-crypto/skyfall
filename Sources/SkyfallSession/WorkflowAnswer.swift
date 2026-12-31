@@ -334,7 +334,9 @@ struct WorkflowReasoner {
                 check)
         else { return nil }
         let times = candidates.flatMap { CivilTime.all($0.value) }
-        if wantsTime && times.isEmpty && !candidates.contains(where: { $0.label.lowercased().contains("date") }) {
+        if wantsTime && times.isEmpty && !candidates.contains(where: {
+            $0.label.lowercased().contains("date") || dateOrder($0.value).flatMap { WorkflowSchedule.day($0) } != nil
+        }) {
             return nil
         }
         if wantsSeats
@@ -402,6 +404,19 @@ struct WorkflowReasoner {
         func refuse(_ reason: String) -> RowAnalysis.Problem { .clarify(reason) }
         guard !cancelled(), !documents.isEmpty, documents.allSatisfy({ $0.valid }) else {
             throw refuse("I need the original document in view.")
+        }
+        if request.destination == .note, GroundedText.requestedChecklist(query) {
+            guard documents.count == 1 else { throw refuse("Which document contains the list?") }
+            return try GroundedText.checklist(documents[0])
+        }
+        if request.destination == .note, documents.count == 1,
+            LocalText.has(#"^(?:put|write|copy|save|record|jot down) (?:that|this) date$"#, q) {
+            guard let earlier, earlier.evidence.count == 1,
+                let field = Self.fields(documents[0]).first(where: { $0.evidence == earlier.evidence.first }),
+                earlier.reply.text == field.line, let date = Self.dateOrder(field.value),
+                WorkflowSchedule.day(date) != nil
+            else { throw refuse("Which date should I use?") }
+            return .init(field.value, evidence: earlier.evidence)
         }
         if request.destination == .spreadsheet, let below = WorkflowIntent.varianceReference(query) {
             guard documents.count == 1, let current = documents.first?.table,
@@ -611,6 +626,7 @@ struct WorkflowReasoner {
             if let message = try MeetingDraft.create(doc, request, prior: earlier) { return message }
             if let extract = try GroundedText.numberedCopy(doc.text, q) { return extract }
             if let result = Self.checklist(doc.text, query: q) { return result }
+            if let span = try WorkflowSchedule.interval(q, document: doc) { return span }
             if let result = WorkflowTools.meetingFact(q, text: doc.text) { return result }
             if var adjusted = try WorkflowSchedule.timeChange(query, text: doc.text, prior: earlier) {
                 if CivilTime.all(query).isEmpty, let leg = earlier?.itineraryLeg {

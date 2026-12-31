@@ -105,9 +105,12 @@ def build(release=False):
         # Absolute Swift input paths can survive in the executable via #filePath,
         # including in builds using prefix maps. Compile from the checkout root.
         paths = [path.relative_to(ROOT) for path in inputs]
-        # Audio history, normalization and speaker comparisons run for
-        # every progress snapshot, including in the local test build.
-        level = "-O" if name == "SkyfallVoice" else "-Onone"
+        # Audio history, transcript reconciliation and speaker checks run
+        # for every progress snapshot. Exercise the same optimized code
+        # in the regression suite and the app.
+        optimized = name in {"SkyfallVoice", "SkyfallSession", "SkyfallCore"}
+        # The release renders the changing point cloud on the app's frame clock.
+        level = "-O" if optimized or (release and name == "SkyfallApp") else "-Onone"
         args = [*flags(version), "-whole-module-optimization", level, "-module-name", name, *paths]
         if name == "SkyfallApp":
             if release:

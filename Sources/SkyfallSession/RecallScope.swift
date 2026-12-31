@@ -8,8 +8,28 @@ struct RecallScope {
     var text: String
     var limit: Int?
     var recap = false
+    /// Only a question explicitly about calculation selects the most
+    /// recent arithmetic exchange. A bare number might be a document ID,
+    /// and "what we worked out" might be a plan rather than a value.
+    static func latestCalculation(_ words: String) -> Bool {
+        let s = LocalText.replace(#"^and (?=what |which |do you )"#, words)
+        guard s.utf8.count < 150, LocalText.has(#"\b(?:calculat(?:e|ed|ion)|computed?|math|work(?:ed)? out)\b"#, s),
+            !s.contains(" out") || LocalText.has(#"\b(?:number|value|amount|total|result)\b"#, s),
+            LocalText.has(#"^(?:do you (?:recall|remember)|recall|remind me|tell me|what|which)\b"#, s)
+        else { return false }
+        let q = LocalText.replace(#"^(?:do you (?:recall|remember)|recall|remind me(?: of)?|tell me) "#, s)
+        let core = LocalText.replace(#" (?:just now|again)$"#, q)
+        return LocalText.has(
+            #"^(?:what (?:was|is)|what s) (?:the )?(?:result|answer|total) (?:of|from|for) (?:the |our |my )?(?:last|previous|most recent) (?:calculation|math problem)$"#, core)
+            || LocalText.has(
+                #"^(?:what|which)(?: (?:number|value|total|amount|result))? did (?:you|we|i) (?:just )?(?:calculate|compute|work out)$"#, core)
+            || LocalText.has(
+                #"^(?:(?:what (?:was|is)|what s) )?(?:(?:the|that) (?:(?:last|most recent) )?(?:number|value|total|amount|result|answer)|what) (?:that )?(?:you|we|i) (?:just )?(?:calculated|computed|worked out)$"#, core)
+    }
+
     static func normalize(_ q: String) -> String {
         var s = LocalText.folded(LocalText.request(q))
+        if latestCalculation(s) { return "what was the last calculation" }
         s = LocalText.replace(
             #"^(?:can|could|should|shall|may) we (?:please )?(?=pick up|continue|resume|go back to where)"#, s)
         s = LocalText.replace(

@@ -27,14 +27,29 @@ struct ChoiceAnalysis: Sendable {
     }
     static func read(_ documents: [DocumentInput], request: String) throws -> ChoiceAnalysis? {
         guard documents.count >= 2 else { return nil }
+        // Speech recognition alternates between digits and cardinal
+        // words. Bind to the adjacent unit only. A range or a second
+        // count needs clarification, never a best guess at one bound.
+        let cardinal = "(?:" + (ExactNumber.ones + ExactNumber.tens.dropFirst(2) + ["hundred", "thousand"])
+            .joined(separator: "|") + ")"
+        let units = #"(guests?|people|attendees|passengers?|participants?|seats?|members|students?|spots?|spaces?|places?|of us)\b"#
+        let quantity = #"\b(\d{1,5}|"# + cardinal + "(?: (?:and )?" + cardinal + #"){0,6}) "# + units
+        var plain = norm(request)
+        let counts = LocalText.groups(quantity, plain, limit: 2)
+        if let need = counts.first {
+            guard counts.count == 1, let value = ExactNumber.parse(need[1]),
+                (1...99999).contains(value),
+                !LocalText.has(#"\d *[.,–—/-] *\d+ "# + units, request),
+                !LocalText.has(#"\b(?:between|from|minus|negative|point|half|another|extra|additional|or|plus|to) "# + quantity, plain)
+            else { throw RowAnalysis.Problem.clarify("How many places should I check for?") }
+            plain = plain.replacingOccurrences(of: need[0], with: ExactNumber.format(value) + " " + need[2])
+        }
         let q = LocalText.replace(
             #"\b(\d{1,5}) (guests?|people|attendees|passengers?|participants?|seats?|members|students?|spots?|spaces?|places?) or (?:more|greater)(?= |$)"#,
-            norm(request), "at least $1 $2")
+            plain, "at least $1 $2")
         let capacity =
             #"\b(?:capacity|seats|seating capacity|maximum (?:people|guests|size|occupancy)|occupancy|guest limit|people|passengers|spaces|spots|places)\b"#
-        let need = LocalText.match(
-            #"\b(?:for |seat |seats |hold |at least |accommodate |fit |with )?(\d{1,5}) (guests?|people|attendees|passengers?|participants?|seats?|members|students?|spots?|spaces?|places?|of us)\b"#,
-            q)
+        let need = LocalText.match(#"\b(\d{1,5}) "# + units, q)
         let count = need.flatMap { Int($0[1]) }
         let budgetMatch = LocalText.match(
             #"\b(?:within|at most|up to|no more than|less than|under|below|maximum of|budget of|budget is|budget s|budget cap of)\s*([$€£])\s*(\d{1,8}(?:\.\d{1,2})?)(?![\d,])"#,

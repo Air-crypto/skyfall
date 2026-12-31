@@ -186,8 +186,47 @@ enum RequestGate {
         guard words.utf8.count <= 600, !words.contains(where: \.isNewline) else { return false }
         let text = OwnerRequest.withoutAddress(stripPreamble(words))
         return LocalText.has(
-            #"^(?:(?:um|uh|actually|no|wait|please|just|sorry)[ ,.!]+){0,5}(?:(?:can|could|would|will) you (?:please )?not|(?:please )?(?:don['’]?t|do not))(?: (?:ever|just|actually))? (?:open|reopen|launch|activate|visit|navigate to|switch (?:over |back )?to|go (?:back )?to|bring up|pull up|put .{1,75} (?:up|on (?:my |the )?screen)|bring .{1,75} (?:up|to the front))\b"#,
+            #"^(?:(?:um|uh|actually|no|wait|please|just|sorry)[ ,.!]+){0,5}(?:(?:can|could|would|will) you (?:please )?not|(?:please )?(?:don['’]?t|do not))(?: (?:ever|just|actually))? (?:open|reopen|launch|activate|visit|navigate to|switch (?:over |back )?to|go (?:back(?: to)?|forward|to)|(?:switch|move|jump) (?:back|forward|over|one|a|left|right|tabs?)|scroll|bring up|pull up|put .{1,75} (?:up|on (?:my |the )?screen)|bring .{1,75} (?:up|to the front))\b"#,
             text)
+    }
+
+    /// Keep the literal query separate from a condition on an action.
+    /// A subject and an event are both required for non-personal timing
+    /// clauses, so "read the title when you can" still works.
+    private enum Timing {
+        private static let clause = #"(?:only )?(?:if|when|once|until|after|unless|as soon as) "#
+            + #"(?:it|this|that|they|(?:a|an|the|this|that|my|our|your|these|those)(?: [a-z0-9-]+){1,5})"#
+            + #"(?:['’]s | (?:is |are |has |have )?(?:all )?)"#
+            + #"(?:done|over|completed?|finished|ready|available|saved|loaded|ended|approved|closed|open|starts?|ends?|finishes|loads?|completes?|stops?|arrives?|opens?|closes?)"#
+        static let event = LocalText.Expression(
+            #"^(.{4,420}?)([.,?! ]+)("# + clause + #")(?: (?:please|first|for me))?[?.!, ]*$"#)
+        private static let instruction = #"(?:(?:can|could|would|will) (?:we|you) |(?:please|just|also|now|then) ){0,4}(?:open|show|take|go|switch|jump|visit|move|pull|bring|launch|activate|search|find|read|scroll|check|select|click|look (?:up|for))\b"#
+        static let action = LocalText.Expression("^" + instruction)
+        static let leading = LocalText.Expression("^" + clause + "[.,?! ]+" + instruction)
+    }
+
+    /// The speaker completed a direction, then qualified when (or
+    /// whether) to run it. Keep the condition attached even if recognition
+    /// supplied a period. Do not interpret the contents of dictation,
+    /// titles, or a literal search as a separate instruction.
+    private static func qualifiedInstruction(_ raw: String) -> Bool {
+        guard raw.utf8.count <= 600, !raw.contains(where: \.isNewline),
+            LocalText.has(#"\b(?:if|when|once|until|after|or|unless|as soon as)\b"#, raw),
+            !LocalText.has(#"["“”|;]|\b(?:type|dictate|write|say the words|the phrase|entitled|called|named|titled|says|said|quote|lyrics|song|play)\b"#, raw)
+        else { return false }
+        let text = OwnerRequest.withoutAddress(stripPreamble(raw))
+        if Timing.leading.has(text) { return true }
+        guard let parts = LocalText.match(
+            #"^(.{4,420}?)([.,?! ]+)((?:(?:only )?(?:if|when|once|until|after|unless) (?:i|we|you|they|he|she)(?:['’]re|['’]m|['’]ve)? (?:say|ask|tell|signal|give the word|give you the go ahead|get back|get home|return|come back|have time|finish|ready)|or (?:do|should|could|can|would) (?:we|i|you) (?:stay|wait|keep|finish|need|have to|leave))\b[^?!]{0,130})[?!., ]*$"#,
+            text) ?? Timing.event.match(text),
+            Timing.action.has(parts[1]),
+            !LocalText.has(#"\b(?:for|words|phrase|text|up|about|saying|says|named)$"#, parts[1]),
+            !LocalText.has(#"[, ]+(?:and |then )*(?:open|launch|switch|bring up|pull up|click|go to|show me|visit)\b"#, parts[3])
+        else { return false }
+        // Without a clause boundary, “search for things to do when
+        // I get home” is a single query.
+        return !LocalText.has(#"\b(?:search|look up|look for|find)\b"#, parts[1])
+            || LocalText.has(#"[.,?!]"#, parts[2])
     }
 
     /// An application launch requested for the future or on a condition
@@ -195,15 +234,36 @@ enum RequestGate {
     /// A title, quoted payload, search, calculation or dictation can contain
     /// the same words. Check before discarding any words at clause joins.
     static func deferredNavigation(_ text: String) -> Bool {
+        if qualifiedInstruction(text) { return true }
         guard text.utf8.count <= 1400,
-            LocalText.has(#"\b(?:only if|unless|seconds?|minutes?|hours?|days?)\b"#, text),
+            LocalText.has(#"\b(?:only if|unless|when|once|as soon as|seconds?|minutes?|hours?|days?)\b"#, text),
             !LocalText.has(#"["“”|;]|\b(?:named|titled|called|search|look up|type|dictate|write|say|says|said|quote|read|play|find)\b"#, text)
         else { return false }
         let words = LocalText.folded(OwnerRequest.withoutAddress(stripPreamble(text)))
         guard LocalText.has(#"^(?:(?:please|just|also|now|could you|can you|would you|will you) ){0,5}(?:open|reopen|launch|activate|go to|visit|navigate to|switch (?:back |over )?to|bring up|pull up)\b"#, words)
         else { return false }
+        // "When you're done, open X" can connect two independent
+        // actions. A condition attached to the first action, without
+        // a following verb, is a reason to hold that action instead.
+        if let timing = LocalText.match(
+            #"\b(?:when|once|as soon as) ((?:you|i|we|they|she|he|it)(?: re| m| s| ve)? (?:finish|finished|done|ready|free|available|return|leave|get back|come back|ask|tell|say|want|reach|arrive|have time)\b.*)$"#,
+            words), !LocalText.has(#"\b(?:open|launch|activate|switch|bring up|pull up|go to|go back to|take me|show me|visit)\b"#, timing[1]) {
+            return true
+        }
         return LocalText.has(#"\b(?:only if|unless)\b"#, words)
             || LocalText.has(#"\b(?:in|after) (?:[0-9]{1,4}|a|an|a few|a couple of|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|sixty) (?:seconds?|minutes?|hours?|days?)(?: from now)?(?: please)?$"#, words)
+    }
+
+    // Compiled once for all partial and final speech checks. These
+    // expressions contain only fixed grammar, never the speaker's words.
+    private enum Withdrawal {
+        private static let lead = #"^(?:(?:hey sky ?fall|sky ?fall|um|uh|wait|hang on|hold on|actually|no|oh|please|okay|sorry)[,!. ]+){0,6}"#
+        private static let object = #"(?:it|that|this|them|those|anything|(?:that|this|the) (?:one|file|draft|message|email|reply|post|order|form|page|tab|change|step))"#
+        private static let verb = #"(?:do|click|open|save|move|delete|close|run|send|submit|post|publish|share|order|buy|upload|apply|confirm|approve|continue|proceed)"#
+        private static let end = #"(?: (?:just yet|yet|now|right now|please|for now|anymore|after all))?(?:[.!?,]+(?:\s+.*)?|$)"#
+        static let leave = LocalText.Expression(lead + #"never ?mind[.!,? ]+(?:just )?leave (?:it|that)(?: alone| there| as is)?[.!?]*$"#)
+        static let doNot = LocalText.Expression(lead + #"(?:don['’]?t|do not) "# + verb + "(?: " + object + ")?" + end)
+        static let hold = LocalText.Expression(lead + #"(?:hold off(?: on that)?|leave (?:this|that|it) as (?:a )?draft|keep (?:it|that|this) (?:as )?(?:a )?draft|stop (?:working on )?that(?: task| step)?|scratch that)"# + end)
     }
 
     /// A negative instruction about the current step has priority over the
@@ -217,6 +277,33 @@ enum RequestGate {
         let addressed = OwnerRequest.withoutAddress(words)
         guard ConversationalSpeech.addressedPart(addressed) == addressed else { return false }
         let q = LocalText.clean(words)
+        // A complete instruction followed by an unambiguous retraction
+        // is one cancelled turn. Require a clause break after an object.
+        // In particular “search for Nevermind” has no such object.
+        if LocalText.has(#"\b(?:forget|don['’]?t|do not)\b"#, q),
+            !LocalText.has(#"\b(?:search|find|look up|look for|write|dictate|type|called|named|entitled|says|said|titled|play|song|album|quote|phrase|words)\b"#, q),
+            LocalText.has(#"\b(?:open|go|bring|pull|launch|switch|show|take|jump|scroll|activate|return|read|check)\b"#, q),
+            LocalText.has(
+                #".{4,320}?[.,!? ]+(?:actually|sorry|wait|hold on|hang on|no)(?: (?:a|one) (?:second|sec|moment))?[,.!? ]+(?:please )?(?:forget (?:that|it)|(?:don['’]?t|do not)(?: (?:do|change|open|switch|touch) (?:anything|it|that))?)(?:[,.! ]+please)?[.?!]*$"#,
+                q) { return true }
+        // Require the repair cue as well as a preceding object for
+        // "forget it". It can be the literal title of a search.
+        if q.contains("forget "), !LocalText.has(#"\b(?:write|dictate|type|called|named|titled|says|said|play|song|album|quote|the phrase|the words)\b"#,q),
+            let head = LocalText.match(
+                #"^(.{4,360}?)[.,!?]+ +(?:(?:ah|oh|uh|um)[,.!? ]+){0,2}(?:actually|no|wait|sorry|hold on)[,.!? ]+(?:(?:just|please) +){0,2}forget (?:it|that)(?:,? please)?[.?!]*$"#,q)?[1],
+            LocalText.has(#"^(?:(?:(?:can|could|would|will) (?:you|we)|please|just|now|then|actually|also|hey sky ?fall|sky ?fall)[, ]+){0,5}(?:search|look for|look up|find|open|show|switch|go|scroll|click|read|bring|launch|pull|take) .+"#,head),
+            !LocalText.has(#"\b(?:for|phrase|words|about|search|look up|find|named|wait|stop|hang on)$"#,head) {
+            return true
+        }
+        if LocalText.has(#"\b(?:never ?mind|scratch that|cancel that|not on this computer)\b"#, q),
+            !LocalText.has(#"\b(?:write|dictate|type|called|named|titled|says|said|play|song|album|quote|the phrase|the words)\b"#, q),
+            let head = LocalText.match(
+                #"^(.{4,360}?)[.,!?]+ +(?:(?:no|oh|uh|actually|wait|hang on|hold on|sorry|please)[,.!? ]+){0,4}(?:never ?mind|scratch that|cancel that|not on this computer)(?:[,.!? ]+(?:actually|sorry|please|after all)){0,2}[.?!]*$"#,
+                q)?[1],
+            LocalText.has(#"^(?:(?:(?:can|could|would|will) (?:you|we)|please|just|now|then|actually|also|hey sky ?fall|sky ?fall)[, ]+){0,5}(?:search|look up|find|open|show|switch|go|scroll|click|read|bring|launch|pull|take)\b"#, head),
+            !LocalText.has(#"\b(?:for|phrase|words|about|look up|find|named|wait|stop|hang on)$"#, head) {
+            return true
+        }
         // “Stay on this …” withdraws a switch even if recognition cuts
         // off the noun. Never give a planner the incomplete tail as a
         // fresh action. Preserve dictated text, titles and literal queries.
@@ -231,8 +318,7 @@ enum RequestGate {
             LocalText.has(
                 #"(?:^|[.!?,] +)(?:(?:uh|um|ah|oh|sorry|actually|no|wait|hold on)[,.! ]+){0,5}(?:never ?mind[,!. ]+(?:i(?:['’]ve| have)?(?: already)? (?:done|did|got|found|fixed) (?:it|that)(?: already)?|i don['’]?t need (?:it|that)(?: anymore| any more)?)|leave everything (?:as|where) it is)[.?!]*$"#, q)
         { return true }
-        let lead = #"^(?:(?:hey sky ?fall|sky ?fall|um|uh|wait|hang on|hold on|actually|no|oh|please|okay|sorry)[,!. ]+){0,6}"#
-        if LocalText.has(lead + #"never ?mind[.!,? ]+(?:just )?leave (?:it|that)(?: alone| there| as is)?[.!?]*$"#, q) {
+        if Withdrawal.leave.has(q) {
             return true
         }
         if let m = LocalText.match(
@@ -244,13 +330,7 @@ enum RequestGate {
             LocalText.has(#"(?:[.,!?]\s+(?:(?:wait|actually|no|oh)[, ]+){0,3}|\s+(?:actually|wait|oh wait)[, ]+(?:no[, ]+)?)(?:(?:never ?mind|cancel (?:it|that)|scratch that)(?:[,!. ]+(?:do not|don['’]?t) (?:open|do|send|submit) (?:it|that))?|(?:do not|don['’]?t) (?:open|do|send|submit) (?:it|that))[.!?]*$"#, q) {
             return true
         }
-        let object = #"(?:it|that|this|them|those|anything|(?:that|this|the) (?:one|file|draft|message|email|reply|post|order|form|page|tab|change|step))"#
-        let verb = #"(?:do|click|open|save|move|delete|close|run|send|submit|post|publish|share|order|buy|upload|apply|confirm|approve|continue|proceed)"#
-        let end = #"(?: (?:just yet|yet|now|right now|please|for now|anymore|after all))?(?:[.!?,]+(?:\s+.*)?|$)"#
-        if LocalText.has(lead + #"(?:don['’]?t|do not) "# + verb + "(?: " + object + ")?" + end, q) {
-            return true
-        }
-        return LocalText.has(lead + #"(?:hold off(?: on that)?|leave (?:this|that|it) as (?:a )?draft|keep (?:it|that|this) (?:as )?(?:a )?draft|stop (?:working on )?that(?: task| step)?|scratch that)"# + end, q)
+        return Withdrawal.doNot.has(q) || Withdrawal.hold.has(q)
     }
 
     private static let stopPhrases = SkyfallVoice.STOP_WORDS.map { [$0] }

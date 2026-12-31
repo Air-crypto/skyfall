@@ -46,6 +46,69 @@ enum RememberedFact {
             #"\b(?:ask(?:ed)? (?:you |skyfall )?to remember|told you to remember|facts? i (?:gave|told) you|what i said to remember|what did i tell you|told you earlier|my saved notes?|my saved facts?|my mental notes?|my notes from (?:earlier|last))\b"#,
             LocalText.folded(query))
     }
+    /// A fully named past value can outlive the last document. "Again"
+    /// by itself, pronouns and broad summaries don't identify a field.
+    /// Preserve the complete phrase so a location, total or date cannot
+    /// be filled from a more recent but different subject. A question
+    /// that supplies its own kind ("How much was the …?") names a
+    /// subject instead. Let contextual retrieval find its price or time
+    /// in a follow-up, even if only the first turn named the subject.
+    static func namedField(_ q: String) -> String? {
+        guard q.utf8.count <= 156, LocalText.has(#"\bagain[.?! ]*$"#, q), implicitRecall(q),
+            WindowQuestion.safeEnding(q), !WindowQuestion.specifiesSource(q), Dialogue.safeForMemory(q)
+        else { return nil }
+        let words = LocalText.request(q)
+        let label: String
+        if let role = LocalText.match(
+            #"^(?:who (?:was|is) that |what (?:was|is) the name of (?:that|the) )([a-z]{3,24}(?: [a-z]{2,24}){0,2}) again$"#, words) {
+            // A description such as "that project manager" must retain
+            // every modifier and be a safe, literal field. Its value must
+            // have been discussed explicitly in an earlier exchange.
+            let expected = role[1] + " name"
+            guard LabelAnswer.key("What is the name of the " + role[1] + "?") == expected,
+                !LocalText.has(#"\b(?:current|previous|old|new|different|other|another|answer|result|thing|one|from|in|on|at|near|with|my|our|their|your|this|that|the|last|next|first|second|earlier|secret|personal|contact|email|patient|child|name)\b"#, role[1])
+            else { return nil }
+            label = expected
+        } else if let parts = LocalText.match(
+                #"^(?:what|which) (?:was|is) the ([a-z]{2,28}(?: [a-z]{2,28}){1,4}) again$"#,
+                words), let key = LabelAnswer.key(q), key == parts[1] {
+            label = key
+        } else { return nil }
+        guard !LocalText.has(#"\b(?:current|that|last|first|most|recent|earlier|past|other|one|session|conversation|previous|answer|response|result|same|only|order by|recalled|saved)\b"#, label)
+        else { return nil }
+        return label
+    }
+
+    /// An explicit field wins. Without one, the subject still has to
+    /// appear verbatim and the exchange must establish the kind of fact.
+    /// In particular a timestamp elsewhere in the history proves nothing.
+    static func describes(_ row: RecentExchange, field: String) -> Bool {
+        guard row.topic != "Navigation" else { return false }
+        let question = " " + LocalText.folded(row.question) + " "
+        let answer = " " + LocalText.folded(row.answer) + " "
+        let full = " " + field + " "
+        if question.contains(full) || answer.contains(full) { return true }
+        guard let cut = field.lastIndex(of: " ") else { return false }
+        let subject = " " + field[..<cut] + " "
+        guard question.contains(subject) || answer.contains(subject),
+            !LocalText.has(#"\b(?:and|or|except|but|versus|instead|previous|another|not|never|also)\b"#, question + answer),
+            !row.answer.contains(where: \.isNewline) else { return false }
+        switch field[field.index(after: cut)...] {
+        case "name":
+            // "Who is the chair?" establishes a name. A discussion
+            // of the chair's expenses, location or date does not.
+            guard let key = LabelAnswer.key(row.question), key + " name" == field else { return false }
+            return LocalText.has(#"^who (?:was|is) "#, LabelAnswer.reading(row.question))
+        case "time":
+            return row.restored.minute != nil && (LocalText.has(#"^ (?:when |what time |at what time )"#, question)
+                || (answer.contains(subject) && LocalText.has(#"\bat [0-9]"#, answer)))
+        case "location", "place":
+            return question.contains(subject) && LocalText.has(#"^ where (?:is|are|was|were|will|do|does|did) "#, question)
+                && !LocalText.has(#"\b(?:find|read|see|look|learn|locate|check)\b"#, question)
+        default: return false
+        }
+    }
+
     static func implicitRecall(_ q: String) -> Bool {
         let s = LocalText.folded(LocalText.request(q))
         guard !LocalText.has(WorkflowIntent.unsafe, s),

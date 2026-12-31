@@ -46,12 +46,14 @@ private let wellKnownSites: [String: String] = [
 public func siteHomePage(named name: String) -> String? { wellKnownSites[name] }
 
 private let searchTemplates: [(names: [String], template: String)] = [
-    (["github"], "https://github.com/search?q=%@"),
+    // Include the default results view in the initial URL. Otherwise the
+    // page adds it after rendering and can invalidate the tab receipt.
+    (["github"], "https://github.com/search?q=%@&type=repositories"),
     (["youtube"], "https://www.youtube.com/results?search_query=%@"),
     (["google", "the web", "the internet", "online"], "https://www.google.com/search?q=%@"),
     // Request the result list. The default search can redirect directly
     // to an article with a different title, losing the query to verify.
-    (["wikipedia"], "https://en.wikipedia.org/w/index.php?search=%@&fulltext=1"),
+    (["wikipedia"], "https://en.wikipedia.org/w/index.php?search=%@&fulltext=1&ns0=1"),
     (["arxiv"], "https://arxiv.org/search/?query=%@&searchtype=all"),
     (["stack overflow", "stackoverflow"], "https://stackoverflow.com/search?q=%@"),
     (["hacker news"], "https://hn.algolia.com/?q=%@"),
@@ -72,6 +74,21 @@ private func searchURL(template: String, query: String) -> String? {
 /// and URL parameters cannot supply a template. Cross-site providers require
 /// an explicit name even if their home page is currently visible.
 public enum SearchProvider {
+    // Compute this from the existing trusted templates once. Several
+    // independent checks run from the last spoken phrase to dispatch.
+    // Never cache a decision about the foreground tab or its address.
+    private static let providersByHost: [String: String] = {
+        var entries: [String: String] = [:]
+        for (names, template) in searchTemplates {
+            guard let name = names.first,
+                let destination = searchURL(template: template, query: "x"),
+                let host = URL(string: destination)?.host?.lowercased() else { continue }
+            entries[host] = name
+            if host.hasPrefix("www.") { entries[String(host.dropFirst(4))] = name }
+        }
+        return entries
+    }()
+
     public static func named(_ words: String) -> String? {
         let key = words.lowercased().trimmingCharacters(in: .whitespaces)
         return searchTemplates.first { entry in
@@ -83,13 +100,20 @@ public enum SearchProvider {
         guard page.scheme?.lowercased() == "https", page.user == nil, page.password == nil,
             page.port == nil || page.port == 443, let host = page.host?.lowercased()
         else { return nil }
-        for (names, template) in searchTemplates {
-            guard let destination = searchURL(template: template, query: "x"),
-                let known = URL(string: destination)?.host?.lowercased()
-            else { continue }
-            if host == known || (known.hasPrefix("www.") && host == String(known.dropFirst(4))) {
-                return names.first
-            }
+        return providersByHost[host]
+    }
+
+    /// Display only. A separate search service must never acquire the
+    /// authority of the visible site. Use only trusted catalog names,
+    /// never a name or destination read from page content.
+    public static func separateSearchHint(for page: URL) -> String? {
+        guard page.scheme?.lowercased() == "https", page.user == nil, page.password == nil,
+            page.port == nil || page.port == 443, let host = page.host?.lowercased(),
+            providersByHost[host] == nil else { return nil }
+        for (name, home) in wellKnownSites where URL(string: home)?.host == host {
+            guard let provider = named(name), let address = destination(provider, query: "x"),
+                let service = URL(string: address)?.host, service != host else { continue }
+            return "Search on \(provider.capitalized) uses \(service). Please name the site and repeat your search."
         }
         return nil
     }

@@ -1,6 +1,68 @@
 import Foundation
 
 enum WorkflowSchedule {
+    /// Match an event to the heading or an explicit label, then require
+    /// a single consistent interval. Never use setup or call time as end.
+    static func interval(_ query: String, document: DocumentInput) throws -> WorkflowAnswer? {
+        guard document.table == nil, document.page == nil, !document.uncertain else { return nil }
+        let q = LocalText.replace(#"^(?:(?:and|now|please|so|tell me) )+"#, LocalText.folded(query))
+        let duration = LocalText.match(#"^how long (?:does|did|will) (?:the |our )?([\p{L} ]{2,50}) last$"#, q)
+        let finish = LocalText.match(
+            #"^(?:when|what time) (?:does|did|will) (?:the |our )?([\p{L} ]{2,50}) (?:end|finish|wrap up)$"#, q)
+        guard let subject = (duration ?? finish)?[1],
+            !LocalText.has(#"\b(?:or|and|except|before|after|not|if|unless|prior|next|other)\b"#, subject)
+        else { return nil }
+        let ambiguous = RowAnalysis.Problem.clarify("Which start and end times should I use?")
+        let title = document.text.split(whereSeparator: \.isNewline).first { !$0.hasPrefix("[Page ") }
+        var named = title.map { LocalText.containsAny(LocalText.folded(String($0)), [subject]) } ?? false
+        var starts = [WorkflowReasoner.Field](), ends = starts, lengths = starts
+        for field in WorkflowReasoner.fields(document) {
+            var key = LocalText.folded(field.label)
+            let specific = key.hasPrefix(subject + " ")
+            if specific { key = String(key.dropFirst(subject.count + 1)) }
+            switch key {
+            case "start", "start time", "starts", "begins": starts.append(field)
+            case "time" where specific: starts.append(field)
+            case "end", "end time", "ends", "finish", "finish time": ends.append(field)
+            case "length", "duration": lengths.append(field)
+            default: continue
+            }
+            named = named || specific
+        }
+        let sources = starts + ends + lengths
+        guard !sources.isEmpty else { return nil }
+        guard named, starts.count <= 1, ends.count <= 1, lengths.count <= 1,
+            Set(sources.map(\.page)).count == 1 else { throw ambiguous }
+        func clock(_ field: WorkflowReasoner.Field?) throws -> Int? {
+            guard let field else { return nil }
+            let values = CivilTime.all(field.value)
+            guard values.count == 1, let t = values.first,
+                LocalText.folded(t.source) == LocalText.folded(field.value) else { throw ambiguous }
+            return t.minute
+        }
+        let start = try clock(starts.first), end = try clock(ends.first)
+        var minutes: Int?
+        if let field = lengths.first {
+            let values = CivilTime.durations(field.value)
+            guard values.count == 1,
+                LocalText.has(#"^\d+ (?:minutes?|mins?|hours?|hrs?)$"#, LocalText.folded(field.value))
+            else { throw ambiguous }
+            minutes = values.first
+        }
+        if let start, let end {
+            guard end > start, minutes == nil || minutes == end - start else { throw ambiguous }
+            minutes = end - start
+        }
+        let proof = sources.map(\.evidence)
+        if duration != nil {
+            guard let minutes else { throw ambiguous }
+            return .init("\(minutes) minute\(minutes == 1 ? "" : "s").", amount: Decimal(minutes), evidence: proof)
+        }
+        if let end { return .init(CivilTime.show(end), minute: end, evidence: proof) }
+        guard let start, let minutes, start + minutes < 1440 else { throw ambiguous }
+        return .init(CivilTime.show(start + minutes), minute: start + minutes, evidence: proof)
+    }
+
     /// A day number is computed in UTC, never by subtracting local clock
     /// hours across daylight-saving changes. Do not assume a missing year
     /// when the pair spans New Year or a possible leap day.
@@ -40,11 +102,31 @@ enum WorkflowSchedule {
     }
     static let months =
         #"(?:january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec)"#
+    private static let ordinalDays: [String: Int] = {
+        var days = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth",
+            "tenth", "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth",
+            "seventeenth", "eighteenth", "nineteenth", "twentieth"]
+        days += days.prefix(9).map { "twenty " + $0 }
+        days += ["thirtieth", "thirty first"]
+        return Dictionary(uniqueKeysWithValues: days.enumerated().map { ($0.element, $0.offset + 1) })
+    }()
+    private static let dayPattern = "(?:" + ordinalDays.keys.sorted().joined(separator: "|") + ")"
     static func datedConstraint(_ q: String) -> (due: String, strict: Bool)? {
+        // Interpret ordinals only in a date, never as a file, selection,
+        // step number, price or day relative to the current time.
+        let query = LocalText.folded(q)
+        let spoken = LocalText.groups(#"\b("# + months + #") (?:the )?("# + dayPattern + #")\b"#, query, limit: 2)
+        var normalized = query
+        if let m = spoken.first, let n = ordinalDays[m[2]] {
+            guard spoken.count == 1 else { return nil }
+            normalized = query.replacingOccurrences(of: m[0], with: m[1] + " " + String(n))
+        }
         let pattern =
             #"\b(before|by|no later than|on or before|not after|deadline of|deadline is|latest is|arrive on or before|in time for) ("#
             + months + #" +\d{1,2}(?:st|nd|rd|th)?(?: +\d{4})?|\d{4}[- ]\d{2}[- ]\d{2})\b"#
-        guard let result = LocalText.match(pattern, q) else { return nil }
+        guard let result = LocalText.match(pattern, normalized),
+            LocalText.groups(#"\b(?:"# + months + #" \d{1,2}(?:st|nd|rd|th)?|\d{4} \d{2} \d{2})\b"#,
+                normalized, limit: 2).count == 1 else { return nil }
         var date = result[2]
         if date.first?.isNumber == true { date = date.replacingOccurrences(of: " ", with: "-") }
         if let c = date.first { date = String(c).uppercased() + date.dropFirst() }

@@ -20,6 +20,10 @@ struct Dialogue: Sendable {
         // Only completed in-memory replies can continue as mental math.
         // A result read from Calculator still needs a matching display.
         var answerOnlyMath = false
+        // Only a live calculation with user-supplied operands (or a
+        // continuation of that calculation) can supply a provisional
+        // answer. Never reconstruct this flag from the journal.
+        var spokenMathEpoch: UInt64?
         static func mentalMath(_ calculation: LocalCalculation) -> Self {
             var reply = Self(calculation.detail, calculation: calculation)
             reply.answerOnlyMath = true
@@ -31,6 +35,7 @@ struct Dialogue: Sendable {
         // A label read in Preview can be checked against the same local
         // file on an explicit follow-up. Never serialize this receipt.
         var pdfSource: FileRevision?
+        var pdfMathOnly = false
         // Token from the current, unchanged document. Never persisted.
         var eventStart: NamedSchedule.Anchor?
         var adjustments: [Decimal]?
@@ -255,6 +260,7 @@ struct LocalQuestion {
         if let answer = shortAnswer() { return answer }
         if text.isEmpty { return nil }
         if let answer = LabelAnswer.find(raw, in: text) { return answer }
+        if LabelAnswer.exactOnly(raw) { return nil }
         if let answer = absentStorageSubject() { return answer }
         if let answer = factualBrief() { return answer }
         if let answer = ledger() { return answer }

@@ -416,6 +416,16 @@ extension LocalQuestion {
     func checklist() -> Dialogue.Reply? {
         let lines = steps()
         guard !lines.isEmpty else { return nil }
+        // In a duration question "last" is a verb. Never use a list
+        // position as the fallback for an unresolved clock or date.
+        guard !LocalText.has(#"\b(?:how long|how many (?:hours|minutes|days)|what time|which date|when does|what day|how much time)\b"#, q)
+        else { return nil }
+        if LocalText.has(#"^(?:(?:and|please|now) )*(?:repeat|say|read|tell me|go over) (?:that|this|your|the) (?:last |previous )?(?:step|instruction|item)(?: again)?(?: please)?$"#, LocalText.folded(q)) {
+            guard let last = history.last, let i = last.step, lines.indices.contains(i),
+                LocalText.folded(last.text) == LocalText.folded(lines[i])
+            else { return .init("Which step do you mean?") }
+            return .init(lines[i], step: i)
+        }
         if Dialogue.rewrite(q) || q.contains("in order") {
             if LocalText.has(#"\b(?:two item|two bullet|2 item|2 bullet|two step|2 step)\b"#, q),
                 lines.count >= 2 && lines.count <= 6
@@ -522,10 +532,20 @@ extension LocalQuestion {
             !$0.isEmpty && $0.count < 390
         }
         let querySet = Set(LocalText.tokens(q))
+        // Never let a lone unrelated code answer a question about a
+        // different identifier. Abbreviations such as "No." are common
+        // in printed forms. Keep their subject attached to the value.
+        let families: Set<String> = ["reference", "serial", "tracking", "confirmation", "order", "ticket"]
+        let requested = querySet.intersection(families)
         let codes = LocalText.groups(
-            #"(?i)\b(?:code|reference(?: number)?|tracking (?:id|number)|confirmation (?:number|id)|ticket id|order id|reference id|serial number)\s*(?:(?:is|was|of)\s+|[:=#-]\s*)?([A-Z0-9][A-Z0-9_-]{2,35})\b"#,
+            #"(?i)\b(code|reference(?: (?:number|no\.?|id))?|tracking (?:id|number)|confirmation (?:number|id)|ticket id|order id|serial number)\s*(?:(?:is|was|of)\s+|[:=#-]\s*)?([A-Z0-9][A-Z0-9_-]{2,35})\b"#,
             text, limit: 12
-        ).map { $0[1] }.filter { $0.contains(where: { $0.isNumber }) || ($0.uppercased() == $0 && $0.count > 3) }
+        ).filter { item in
+            let tokens = Set(LocalText.tokens(item[1]))
+            if !requested.isEmpty { return requested == tokens.intersection(families) }
+            if querySet.contains("code") { return tokens.contains("code") }
+            return !querySet.contains("id") || tokens.contains("id")
+        }.map { $0[2] }.filter { $0.contains(where: { $0.isNumber }) || ($0.uppercased() == $0 && $0.count > 3) }
         let asksCode =
             !querySet.isDisjoint(with: ["code", "serial", "reference", "tracking", "confirmation", "id"])
             && !q.contains("source code")

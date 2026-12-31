@@ -24,6 +24,32 @@ public struct AppIndex: Sendable {
     public private(set) var apps: [AppRef]
     /// What macOS calls an app in the languages of `Language.all`, by bundle id.
     private var localNames: [String: [String]] = [:]
+    // The index is an immutable snapshot. Fold bundle names and alternate
+    // labels once, not on every partial word. Never cache spoken input or
+    // a default handler, running process, window, or permission decision.
+    private struct Spelling: Sendable {
+        let app: AppRef
+        let spaced: [String]
+        let compact: String
+        let words: [String]
+        let translated: Set<String>
+
+        init(_ app: AppRef, translated: [String]) {
+            self.app = app
+            spaced = AppIndex.spaced(app.name)
+            compact = AppIndex.joined(app.name)
+            words = AppIndex.words(app.name)
+            self.translated = Set(translated.map(AppIndex.joined))
+        }
+
+        func isCalled(_ key: String, nickname: String?) -> Bool {
+            !key.isEmpty && (nickname == compact || translated.contains(key))
+        }
+    }
+    private var spellings = [Spelling]()
+    private var byID = [String: AppRef]()
+    private var exactNames = [[String]: [AppRef]]()
+    private var joinedNames = [String: [AppRef]]()
 
     /// Default scan directories.
     public static let defaultScanDirs: [URL] = [
@@ -59,6 +85,24 @@ public struct AppIndex: Sendable {
         }
     }
 
+    /// A weak transcription can justify a clarification. Return only
+    /// whether to ask, never a target, identifier or suggested answer.
+    public static func canClarify(_ fragment: String, among choices: [AppRef]) -> Bool {
+        let heard = fragment.lowercased()
+        guard (4...28).contains(heard.utf8.count), heard.allSatisfy({ $0.isASCII && $0.isLetter }) else {
+            return false
+        }
+        return choices.contains { item in
+            words(item.name.lowercased()).contains { word in
+                guard word != "browser", word != heard, (4...30).contains(word.utf8.count),
+                    abs(heard.utf8.count - word.utf8.count) <= 2 else { return false }
+                return heardAs(heard, word)
+                    || (min(heard.count, word.count) >= 5 && heard.prefix(3) == word.prefix(3)
+                        && editDistance(heard, word) <= 2)
+            }
+        }
+    }
+
     /// Ask Launch Services for the current HTTPS handler without visiting
     /// the URL. A stale index or a different copy of the app won't match.
     public func currentBrowser() -> AppRef? {
@@ -81,6 +125,7 @@ public struct AppIndex: Sendable {
     /// defaults (scan directories + NSWorkspace running applications).
     public init(scanDirs: [URL]? = nil, running: [AppRef]? = nil) {
         var byBundle: [String: AppRef] = [:]
+        var localNames = [String: [String]]()
         let dirs = scanDirs ?? AppIndex.defaultScanDirs
         if let cached = AppIndex.loadCached(dirs: dirs) {
             localNames = cached.localNames
@@ -106,7 +151,20 @@ public struct AppIndex: Sendable {
         for app in runningApps where byBundle[app.bundleId] == nil {
             byBundle[app.bundleId] = app
         }
-        apps = byBundle.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        self.init(catalog: Array(byBundle.values), localNames: localNames)
+    }
+
+    init(catalog: [AppRef], localNames: [String: [String]]) {
+        self.localNames = localNames
+        apps = catalog.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        for app in apps {
+            let name = Spelling(app, translated: localNames[app.bundleId] ?? [])
+            spellings.append(name)
+            let id = app.bundleId.lowercased()
+            if byID[id] == nil { byID[id] = app }
+            exactNames[name.spaced, default: []].append(app)
+            joinedNames[name.compact, default: []].append(app)
+        }
     }
 
     private static func readAppBundle(_ url: URL) -> AppRef? {
@@ -256,27 +314,23 @@ public struct AppIndex: Sendable {
             return resolve(alias)
         }
         // A bundle id names the app exactly ("--front com.apple.Safari").
-        for app in apps where app.bundleId.lowercased() == query {
-            return .found(app)
-        }
-        var exact: [AppRef] = []
+        if let app = byID[query] { return .found(app) }
+        if let exact = exactNames[queryWords] { return Self.resolution(exact) }
         // "text edit" is TextEdit and "dark line" is Darkline: speech puts
         // the spaces where it likes.
         let joinedQuery = AppIndex.joined(query)
-        var joined: [AppRef] = []
+        if !joinedQuery.isEmpty, let joined = joinedNames[joinedQuery] { return Self.resolution(joined) }
+        let nickname = Language.nicknames[joinedQuery]
         // After an app's own name: Siri AI is called "Siri" in Korean.
         var called: [AppRef] = []
         var beginning: [AppRef] = []
         var partial: [AppRef] = []
-        for app in apps {
-            let nameWords = AppIndex.spaced(app.name)
-            if nameWords == queryWords {
-                exact.append(app)
-            } else if !joinedQuery.isEmpty, AppIndex.joined(app.name) == joinedQuery {
-                joined.append(app)
-            } else if isCalled(app, joinedQuery) {
+        for name in spellings {
+            let app = name.app
+            let nameWords = name.spaced
+            if name.isCalled(joinedQuery, nickname: nickname) {
                 called.append(app)
-            } else if AppIndex.begins(AppIndex.words(app.name), with: joinedQuery) {
+            } else if AppIndex.begins(name.words, with: joinedQuery) {
                 beginning.append(app)
             } else if queryWords.count == 1, let queryWord = queryWords.first, queryWord.count >= 3 {
                 for nameWord in nameWords where nameWord.count >= 3 {
@@ -302,7 +356,10 @@ public struct AppIndex: Sendable {
                 if matched { partial.append(app) }
             }
         }
-        let best = [exact, joined, called, beginning, partial].first { !$0.isEmpty } ?? []
+        return Self.resolution(!called.isEmpty ? called : (!beginning.isEmpty ? beginning : partial))
+    }
+
+    private static func resolution(_ best: [AppRef]) -> AppResolution {
         switch best.count {
         case 0: return .none
         case 1: return .found(best[0])
@@ -336,21 +393,13 @@ public struct AppIndex: Sendable {
     func namedOrBegins(_ raw: String) -> AppRef? {
         if let app = named(raw) { return app }
         let key = AppIndex.joined(raw)
-        let hits = apps.filter { AppIndex.begins(AppIndex.words($0.name), with: key) }
-        return hits.count == 1 ? hits[0] : nil
+        let hits = spellings.filter { AppIndex.begins($0.words, with: key) }
+        return hits.count == 1 ? hits[0].app : nil
     }
 
     /// Letters and digits only: "What's App" and "WhatsApp" are one name.
     static func joined(_ name: String) -> String {
         String(name.lowercased().filter { $0.isLetter || $0.isNumber })
-    }
-
-    /// `key` is another name of the app, as `joined`: the one macOS shows in
-    /// another language, or a nickname.
-    private func isCalled(_ app: AppRef, _ key: String) -> Bool {
-        guard !key.isEmpty else { return false }
-        return Language.nicknames[key] == AppIndex.joined(app.name)
-            || localNames[app.bundleId]?.contains { AppIndex.joined($0) == key } == true
     }
 
     /// `resolve` for a name with something attached: a particle, or
@@ -423,9 +472,10 @@ public struct AppIndex: Sendable {
         let key = AppIndex.joined(AppIndex.aliases[query] ?? query)
         // Two Korean syllables can be a name, two letters are not.
         guard key.count >= 3 || (key.count == 2 && !key.utf8.contains { $0 < 0x80 }) else { return nil }
-        let own = apps.filter { AppIndex.joined($0.name) == key }
-        let hits = own.isEmpty ? apps.filter { isCalled($0, key) } : own
-        return hits.count == 1 ? hits[0] : nil
+        if let own = joinedNames[key] { return own.count == 1 ? own[0] : nil }
+        let nickname = Language.nicknames[key]
+        let hits = spellings.filter { $0.isCalled(key, nickname: nickname) }
+        return hits.count == 1 ? hits[0].app : nil
     }
 
     /// `resolve` for a name that was said: when nothing has the name, the one

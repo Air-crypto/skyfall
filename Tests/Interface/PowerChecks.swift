@@ -69,6 +69,8 @@ final class QuietDriver: SessionDriver {
         check(menu.item(withTitle: "History & drafts")?.submenu?.item(withTitle: "Clear Conversations") != nil,
             "memory grouped with history")
         check(menu.item(withTitle: "More")?.submenu?.item(withTitle: "Voice commands…") != nil, "guide still available")
+        check(menu.item(withTitle: "More")?.submenu?.item(withTitle: "Visual Answers") != nil, "visuals switch")
+        try await checkVisuals()
         check(menu.item(withTitle: "Clear Conversations") == nil, "no destructive shortcut at top level")
         check(menu.items.allSatisfy { $0.isHidden || !$0.title.contains("That was me") }, "no stray voice offer")
         check(
@@ -189,6 +191,19 @@ final class QuietDriver: SessionDriver {
         check(
             fake.muted == 2 && fake.cancels == 1 && app.inspectedWindow.remaining(at: time(1200)) == 0,
             "finishing with no microphone")
+        var work = ApprovedWorkWindow(since:time(1200))
+        for n in 1...60 {
+            let t = 1200 + n*100
+            work.verified(at:time(t))
+            app.powerTestProgress = work.deadline
+            app.powerTestNow = time(t)
+            app.testDeadline()
+        }
+        check(work.deadline == time(7440) && app.inspectedWindow.remaining(at:time(7200)) == 0 &&
+            fake.muted == 2 && fake.cancels == 1,"100 minutes of verified work without microphone renewal")
+        work.verified(at:time(7441))
+        check(work.deadline == time(7440),"late activity cannot restart a stalled task")
+        app.powerTestProgress = nil
         fake.session?.send(.responseDone(.completed))
         try await waitForEvent { app.inspectedPaused }
         check(app.inspectedPaused && fake.cancels == 2, "pause after response, no time credit")

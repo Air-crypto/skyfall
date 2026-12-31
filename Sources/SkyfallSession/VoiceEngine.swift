@@ -4,8 +4,9 @@ import SkyfallCore
 import SkyfallVoice
 
 // ---------------------------------------------------------------------------
-// VoiceEngine — round 6's recommended stack: sherpa-onnx Parakeet TDT v3 with
-// Silero VAD at a 300 ms silence threshold, dlopen'd like the bench does.
+// The app and timing harness both use local Parakeet TDT v3 with Silero
+// speech detection. The shorter detector can start work during speech.
+// Only an authenticated, settled recording can complete a request.
 // ---------------------------------------------------------------------------
 
 public enum VoiceEngineError: Error {
@@ -36,14 +37,22 @@ public func parakeetDirectory(modelsRoot: URL) -> URL? {
 /// segment queue (transcribe), and the session thread (reset) — one owner per
 /// handle at a time, by construction; the class itself carries no state.
 public final class VoiceEngine: @unchecked Sendable {
+    public static let listeningSilenceMs: Double = 348
     public let library: SherpaLibrary
     public let recognizer: SherpaRecognizer
     public let segmenter: SpeechSegmenter
     let verificationThreads: Int32
+    let acceleratedProgress: Bool
 
-    /// - Parameter silenceMs: the VAD silence threshold that closes a
-    ///   segment; 300 is round 6's recommendation, the early-endpoint
-    ///   measurement runs 200.
+    static var pluggedIn: Bool {
+        guard !ProcessInfo.processInfo.isLowPowerModeEnabled,
+            let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+            let source = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() else { return false }
+        return (source as String) == kIOPSACPowerValue
+    }
+
+    /// - Parameter silenceMs: Silence threshold for the main detector.
+    ///   The app passes listeningSilenceMs. Older callers default to 300.
     public init(modelsRoot: URL, silenceMs: Double = 300, prepareDuringPause: Bool = false) throws {
         guard let libraryPath = sherpaLibraryPath(modelsRoot: modelsRoot) else {
             throw VoiceEngineError.sherpaLibraryMissing
@@ -63,10 +72,7 @@ public final class VoiceEngine: @unchecked Sendable {
         // eight busy recognition workers can starve the concurrent speaker
         // checks and delay the next snapshot even on a 14-core Mac.
         let workers: Int32
-        if prepareDuringPause, cores >= 14, !ProcessInfo.processInfo.isLowPowerModeEnabled,
-            let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
-            let source = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue(),
-            (source as String) == kIOPSACPowerValue {
+        if prepareDuringPause, cores >= 14, Self.pluggedIn {
             // ASR on one snapshot overlaps speaker verification of the
             // next. Leave a performance core for audio intake and the UI.
             workers = 6
@@ -75,14 +81,23 @@ public final class VoiceEngine: @unchecked Sendable {
             workers = 4
             verificationThreads = 2
         }
+        // CPU progress and CPU speaker checks otherwise contend on
+        // every partial. Keep the lower worker count on battery and
+        // let Metal handle interim recognition while listening. Only
+        // the standard recognizer can produce a final transcript.
+        acceleratedProgress = prepareDuringPause && cores >= 14
+            && ProcessInfo.processInfo.physicalMemory >= 24 * 1024 * 1024 * 1024
+            && ProcessInfo.processInfo.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue
         recognizer = try SherpaRecognizer(library: library, model: .parakeet,
-            paths: SherpaModelPaths(directory: parakeet), threads: workers)
+            paths: SherpaModelPaths(directory: parakeet), threads: workers,
+            accelerateProgress: acceleratedProgress)
 
         let vadModel = modelsRoot.appendingPathComponent("voice/silero_vad_v5.onnx")
         guard FileManager.default.fileExists(atPath: vadModel.path) else {
             throw VoiceEngineError.vadModelMissing
         }
-        // Round 6's recommendation: 300 ms of silence closes a segment.
+        // The threshold runs from the detector's estimate of a word ending.
+        // It does not include the delay before that estimate or UI work.
         let vad = try SherpaVad(
             library: library, vadModel: vadModel,
             settings: VadSettings(minSilenceDuration: Float(silenceMs / 1000))
@@ -92,9 +107,9 @@ public final class VoiceEngine: @unchecked Sendable {
         // Equality of the actual audio is still required.
         var preview: SherpaVad?
         if prepareDuringPause && (180...650).contains(silenceMs) {
-            // The early detector can schedule work after the first
-            // possible pause. It cannot close a turn or dispatch a task.
-            let frames = floor((silenceMs - 32) / 32)
+            // This detector only nominates an endpoint. The live session
+            // separately verifies agreement, speaker and continuing quiet.
+            let frames = floor((silenceMs - 1) / 32)
             preview = try? SherpaVad(library: library, vadModel: vadModel,
                 settings: VadSettings(minSilenceDuration: Float((silenceMs - frames * 32) / 1000)))
         }

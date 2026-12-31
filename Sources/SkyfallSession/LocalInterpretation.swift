@@ -31,7 +31,7 @@ enum LocalInterpretation {
         guard (3...400).contains(words.utf8.count), !words.contains(where: \.isNewline),
             !OwnerRequest.sayingToSomeoneElse(words),
             !LocalText.has(#"[|;"/@\\“”=\[\]<>:]|\b(?:if|unless|instead|except|not|no|never|don['’]t|do not|without|or|then|and|stop|cancel|wait|later|maybe|said|told|pretend|ignore|incognito|private|password|passcode|login|type|paste|click|press|send|buy|pay|delete|remove|close|quit|search|download|save|install|file|folder|terminal|shell)\b"#,
-                NaturalRequest.withoutFavor(GroundedLaunch.withoutCourtesy(words)))
+                GroundedLaunch.requestBody(words))
         else { return false }
         return OwnerRequest.directed(words) || LocalText.has(
             #"^(?:(?:can|would|will|could) you|please|mind|do me a favou?r|i (?:would|could|need|want)|i['’]d|it(?:['’]d| would) be)\b"#, words)
@@ -47,7 +47,8 @@ enum LocalInterpretation {
         let target = GroundedLaunch.extract(words)
         let bound = target.flatMap { $0.resolve($0.kind, words: words) }
         if allowScore, let target, let bound,
-            let label = prepared ?? (try? SpokenIntent.classify(words, model: model)), label == target.kind {
+            let label = prepared ?? (try? SpokenIntent.classify(target.classificationText(words), model: model)),
+            label == target.kind {
             return cancelled() ? nil : bound
         }
         guard !cancelled(), let reply = try? model.generate(prompt(words), maxTokens: 50),
@@ -84,6 +85,7 @@ enum LocalInterpretation {
         case "APP" where fields.count == 2:
             guard let app = PersonalIntent.app("open " + proposed),
                 !LocalText.has(#"\b(?:tab|website|webpage|link)\b"#, words),
+                !LocalText.has(#"\bbrowser\b"#, words) || browsers.contains(where: { $0.bundleId == app.bundleId }),
                 !proposed.contains("."), mentioned.allSatisfy({ $0.bundleId == app.bundleId }),
                 sites.isEmpty || sites == Set([WebsiteRequest.home(proposed)].compactMap { $0 })
             else { return nil }
@@ -94,9 +96,16 @@ enum LocalInterpretation {
                 !tokens.contains(where: { $0.contains(".") && $0 != proposed })
             else { return nil }
             if fields[2] == "DEFAULT" {
-                let rest = LocalText.replace(
-                    #"\b(?:in|on|via|using|with) (?:(?:my|the) )?(?:default )?browser\b|\b(?:in|on) (?:(?:a|another|the) )?(?:(?:fresh|new|separate) )?tab\b"#,
+                var rest = LocalText.replace(
+                    #"\b(?:in|on|via|using|with) (?:(?:my|the) )?(?:default )?browser\b|\b(?:in|on) (?:(?:a|another|the) )?(?:(?:fresh|new|separate|its own) )?(?:browser )?tab\b"#,
                     words)
+                // "A tab with <site>" and "put me on <site>" contain
+                // the destination itself, not a second browser. Never
+                // drop a preposition followed by an unrecognized name.
+                if siteHomePage(named: proposed) != nil {
+                    let literal = NSRegularExpression.escapedPattern(for: proposed)
+                    rest = LocalText.replace(#"\b(?:tab with|me on) (?:the )?"# + literal + #"\b"#, rest)
+                }
                 guard mentioned.isEmpty, !LocalText.has(#"\b(?:in|on|via|using|over in|with) \w+"#, rest)
                 else { return nil }
                 return .web(WebsiteRequest(url: url, browserID: nil))

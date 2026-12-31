@@ -63,6 +63,9 @@ public enum ActionKind: String, Sendable {
 
 /// A proposed (never injected) action for the pointer preview and the card.
 public struct ProposedAction: Sendable {
+    /// Optional high-level activity for a checked, performing event. Kept
+    /// separate from element labels, typed text and vision targets.
+    public var visualActivity: String? = nil
     public var kind: ActionKind
     public var label: String?
     /// Screen point in top-left-origin coordinates, like the AX walk; nil

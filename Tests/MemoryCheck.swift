@@ -22,6 +22,12 @@ import Foundation
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let previous = UUID()
         let current = UUID()
+        for value in ["212", "212.1", "212.7.33"] {
+            expect(JournalKeySlot.primaryBuild(value) == 212, "patch build keeps key namespace")
+        }
+        for value in [nil, "0", ".7", "22.3a", "22..3", "-9", "1.2.3.4", "1234567890"] as [String?] {
+            expect(JournalKeySlot.primaryBuild(value) == 0, "invalid patch version")
+        }
         func create(_ key: SymmetricKey?, profile: String = "first") -> RecentJournal {
             RecentJournal(root: root, key: { _ in key }, binding: { Data(profile.utf8) })
         }
@@ -109,6 +115,25 @@ import Foundation
         for r in [late, last] { expect(first.append(r, now: r.at), "write another") }
         let records = first.list(now: last.at)!
         expect(records.count == 3, "mixed records")
+        let computed = RecentExchange.make(session: previous, at: now + 820,
+            question: "Twenty times six?", answer: "20 × 6 = 120", source: "Calculator",
+            topic: "Calculation", value: 120)!
+        let numeric = turn("What is the next shipment number?", "Shipment number 4925.", after: 2080)
+        for words in ["Do you remember the amount we just calculated?", "What did we just compute?",
+            "Can you remind me of the amount we worked out?", "What was the result of our previous calculation?",
+            "What number did you calculate just now?"] {
+            let found = Recall.search(words, records: [one, computed, numeric, last], session: current, now: last.at)
+            expect(Recall.command(words) && found.count == 1 && found.first?.answer == computed.answer,
+                "calculated value before unrelated numbers " + words)
+            expect(Recall.search(words, records: [one, numeric, last], session: current, now: last.at).isEmpty,
+                "no substitution for a missing calculation " + words)
+        }
+        for words in ["Which number was it?", "Calculate the amount due", "She asked me what we calculated",
+            "What was the amount you calculated for shipping?", "What did you calculate this session?",
+            "Do you remember the delivery number?", "What did we calculate and send?",
+            "The amount we calculated.", "Do you remember what we worked out?"] {
+            expect(RecallScope.normalize(words) != "what was the last calculation", "retain restrictions " + words)
+        }
         func query(_ q: String) -> [RecentExchange] {
             Recall.search(q, records: records, session: current, now: last.at)
         }
@@ -210,6 +235,55 @@ import Foundation
         let lastCode = turn("Which is next?", "It is room 31.", after: 15)
         let details = turn("When do I need to leave?", "Leave at 2:20 PM.", after: 2500)
         let totalNew = turn("How much is the total price?", "Take $48 for the tour.", after: 2600, session: current)
+        let room = turn("Where are we meeting?", "The meeting location is Birch Auditorium.", after: 1100)
+        let dock = turn("Where do deliveries go?", "The delivery location is Dock Seven.", after: 2250)
+        let recallRoom = "What was the meeting location again?"
+        do {
+            let role = turn("Could you remind me who the guest lecturer is?", "Alex Hill", after: 730)
+            let nearby = turn("Who is the lecturer?", "Terry North", after: 750)
+            let whereAt = turn("Where is the guest lecturer?", "The west lobby.", after: 775)
+            let related = turn("Who was the guest lecturer's assistant?", "Sam Thomas", after: 780)
+            let rows = [role, nearby, whereAt, related]
+            for query in ["What was the name of that guest lecturer again?", "Who was that guest lecturer again?",
+                "What is the name of the guest lecturer again?"] {
+                expect(RememberedFact.namedField(query) == "guest lecturer name",
+                    "retain the whole description in a request for a previous name")
+                expect(Recall.search(query, records: rows, session: current, now: now + 800) == [role],
+                    "a location, assistant or more general role is not the requested name")
+                expect(Recall.search(query, records: rows, session: current, now: now + 8300).isEmpty,
+                    "no reference past the memory window")
+            }
+            for query in ["What was the name of that account again?", "Who was that last person again?",
+                "Who was that again?", "Who was that instructor in my class again?",
+                "Who is that new manager again?", "Who was that lecturer again and send it?",
+                "What is the name of this document again?", "What was the name of that password again?"] {
+                expect(RememberedFact.namedField(query) == nil, "do not guess a prior identity " + query)
+            }
+        }
+        expect(RememberedFact.namedField(recallRoom) == "meeting location", "subject of the earlier question")
+        expect(RememberedFact.namedField("How much was the studio rental again?") == nil
+            && RememberedFact.namedField("When was the book club again?") == nil,
+            "a complete subject can refer to a price or a time in the next turn")
+        expect(Recall.search(recallRoom, records: [room, dock], session: current, now: now + 2700)
+            .map(\.answer) == [room.answer], "do not guess from a more recent place")
+        expect(Recall.search(recallRoom, records: [dock], session: current, now: now + 2700).isEmpty,
+            "no partial match on location alone")
+        let venue = turn("Where will we hold the rehearsal?", "In the atrium.", after: 2000)
+        let time = turn("When is the rehearsal?", "At 4:15 PM.", after: 2100)
+        let payment = turn("How much is the rehearsal fee?", "It is $50.", after: 2200)
+        let cafe = turn("When does the cafe close?", "At 5 PM.", after: 2300)
+        let events = [venue, time, payment, cafe]
+        expect(Recall.search("What was the rehearsal location again?", records: events,
+            session: current, now: now + 2700) == [venue], "place and event are both required")
+        expect(Recall.search("What was the rehearsal time again?", records: events,
+            session: current, now: now + 2700) == [time], "the clock time of a different subject is insufficient")
+        expect(Recall.search("What was the cafe location again?", records: events,
+            session: current, now: now + 2700).isEmpty, "no substitution of a different field on the same subject")
+        expect(Recall.search(recallRoom, records: [room], session: current, now: now + 8350).isEmpty,
+            "a full phrase cannot recover an expired exchange")
+        expect(RememberedFact.namedField("What was the meeting location again and send it?") == nil
+            && RememberedFact.namedField("Where was the last answer again?") == nil,
+            "a literal past field must not swallow an action or a different recall operation")
         func testRecall(_ s: String) -> [RecentExchange] {
             Recall.search(
                 s, records: [delivery, booking, lastCode, details, totalNew], session: current, now: now + 2620)

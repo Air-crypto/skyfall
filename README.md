@@ -6,7 +6,7 @@
 
 ![Skyfall in the menu bar when paused and listening, with the floating controls during a task and after a reply](docs/images/skyfall.png)
 
-Skyfall opens paused. Choose **Start Skyfall** in the menu bar for five minutes of hands-free use. A directed request from the enrolled speaker renews the timer. The overlay slips away between requests. **Stop Skyfall** switches off the microphone and releases the local engines.
+Skyfall opens paused. Choose **Start Skyfall** in the menu bar for five minutes of hands-free use. By default, only a directed request from the enrolled speaker renews the timer. The overlay slips away between requests. **Stop Skyfall** switches off the microphone and releases the local engines.
 
 ## Install on macOS 27 or later
 
@@ -40,6 +40,100 @@ If you turn to someone else, say their name first. Say “Skyfall” when you re
 
 If a request is unclear, local Gemma can take another pass at the wording. A proposed app or site must match your words and a destination Skyfall can verify. Give the full domain for an unfamiliar site. Your browser decides whether to reuse a tab. Form edits and sensitive actions still need a complete request.
 
+For a browser task with several parts, try “Look up urban forestry on Wikipedia, then read the title and scroll down.” Skyfall can prepare a plan while you speak. A clear single action can take the fast path. For ambiguous wording or multiple steps, Gemma can generate an ordered list of operations. Skyfall checks the site, search terms and directions against your request, then checks the live tab before following up. Pages can take longer to load than the plan takes to make.
+
+For a browser follow-up, try “Open YouTube in Brave.” Once the page is in front, say “Could you search for bicycle maintenance on there?” Then try “Actually, make that bicycle brakes.” Skyfall verifies the destination before reusing a search. Switching to a different site can break that connection.
+
+Skyfall can switch to an already open app or an adjacent browser tab while you keep talking. Try “Open Calendar … actually, I meant Notes” or “Go to the previous tab … never mind.” With a recent switch, you can also correct yourself in the next breath. Skyfall has up to eight seconds from the switch to restore the original window or tab. Both sides must still match, and any mouse or keyboard activity can stop the reversal. A site may start playing media as soon as its tab becomes visible.
+
+Launching a closed app, creating a tab, clicking a page control or submitting a form has no automatic undo. Skyfall never sends a generic Undo shortcut to cancel a switch.
+
+## Visual answers
+
+Start Skyfall, then speak or type. A small card in the upper-right corner follows
+supported questions as they take shape. You can click through it to the app underneath.
+Turn it off in **More → Visual Answers**. The picture can stay visible for
+the duration of a request. It clears after completion, on pause or on lock.
+
+| Try asking | What appears |
+| --- | --- |
+| “How far is Tokyo from Paris?” | A globe and approximate great-circle distance. Name one city to see it without sharing your location. |
+| “What time is it in Tokyo?” | A live clock for the city’s time zone. The clock recognizes cities in the Mac’s time-zone list. |
+| “Split $184 between four people with a 20% tip.” | $55.20 each, rounded to cents. The orange dots show the tip. |
+| “Plot sine of x times cosine of y.” | A sampled surface. You can also type `plot sin(x) * cos(y)`. |
+| “Draw a fox.” | A 3D point cloud with the optional local models, or a sketch from Gemma. |
+| “Show me sunset orange, but darker.” | The color and its hex code. You can type a six-digit hex color too. |
+| “Find the budget spreadsheet in Finder and open it in Numbers.” | An illustration of the handoff with live task status. |
+| “Show me the team calendar and switch to week view.” | A diagram of the requested workflow. |
+| “Look up a hummingbird hovering above an orchid.” | Both shapes can enter the same scene as you speak. |
+
+For ordinary work, a separate local Gemma process describes the subject,
+setting, moving part, movement and camera path. The card can start a
+picture from a provisional noun while Gemma is still working. A correction
+can stop a reconstruction in progress. Try “Find a sailing boat near a
+lighthouse” or “Compare a road bike with a mountain bike.”
+
+The [optional 3D pack](docs/visuals.md) adds about 1.77 GB on disk. Install it
+separately to generate the shapes on Apple silicon. Skyfall makes a small
+view in memory, estimates its depth for an early preview, then reconstructs
+a volume. The camera can sweep over the subject as the other sides arrive.
+When the task shifts to a report, the same subject can settle into a page.
+An illustration can misinterpret a request or invent details.
+
+Without the pack, the local renderer still draws terrain, work surfaces and
+data views. Gemma can add curves to the scene. Only bounded coordinates,
+colors and motion descriptions are accepted. The renderer skips unusable
+rows. It cannot open generated documents, scripts or URLs.
+
+For a sketch, try “Animate a double helix slowly twisting.” Gemma writes math
+for the number of strands, winding, radius, X, Y, Z, rotation and light.
+The renderer checks the expressions and samples them within a shared budget
+of 2,880 dots. It limits message length, numeric ranges, nesting and compute
+cost. It never runs generated code. More complex ideas can look abstract,
+and the picture can lose details. If generation fails the preview can remain.
+
+Short follow-ups can build on the visible result. If you correct a
+destination while speaking, the visualizer can withdraw its newest
+details while retaining the previous scene. A short
+burst of actions plays in order, with closely spaced steps compressed.
+When the task runner reports a new activity for 650 ms, Skyfall can ask
+Gemma for fresh detail. Revisiting a recent activity can restore the earlier
+drawing. The picture settles between updates and each visual worker exits after
+45 idle seconds. Skyfall needs events from its own task runner to follow
+work inside another app or VM.
+
+While you speak, partial transcripts can update the same picture. Ask
+“How far is it from Tokyo to Paris?” and the globe appears, marks Tokyo,
+then turns and draws the route when it hears Paris. If speech recognition
+delivers the whole question at once, Skyfall plays the stages in order.
+The same approach adds layers to sketches, adjusts shares and tips, and
+updates a workflow preview as you add steps. Only real task events set the
+active app and progress. Previews cannot run commands.
+For an ambiguous city, Skyfall can use the other endpoint's country when
+there is just one matching city there. It shows the country it inferred.
+Include the state or region to specify another location.
+With macOS Reduce Motion on, the dots go straight to their final positions.
+Common calculations and clocks use their original local data directly.
+
+Generated illustrations can simplify or misinterpret a request. The status line
+and progress indicator come from actual app events. Only the main assistant
+can take actions. The director can receive short filtered prompts, scene summaries and activity
+cues over a private pipe, plus the previous prompt for relevant follow-ups
+within 90 seconds. The reconstruction worker receives short subject phrases.
+Neither receives screen contents, microphone audio, clipboard or app replies.
+Some private requests show status alone. The helpers warm up when Skyfall
+starts listening with Visual Answers enabled. They share system resources
+with the main assistant and exit on pause or when Visual Answers is disabled.
+
+### Long tasks
+
+The microphone still closes at the five-minute listening deadline. An
+accepted request that is still running gets four minutes to finish. Verified
+changes during that request renew this finishing window. Waiting for approval,
+a pause, completion or four minutes without verified progress ends unattended
+execution. Generated pictures and screen notifications cannot extend the
+deadline. The safety checks apply throughout, even with visuals turned off.
+
 ## One task, four requests
 
 Try this with [the fictional Studio folder](Fixtures/Studio) open in Finder.
@@ -55,7 +149,7 @@ A follow-up can reuse a selection, a number, a table or a document reference. If
 
 ## What this fork adds
 
-- **Voice enrollment.** Three samples build a speaker profile. A fourth phrase checks the match. Rejected speech segments stay out of transcription.
+- **Speaker verification** is on by default. Three samples build a voice profile and a fourth phrase checks the match. To change this setting, stop Skyfall and choose **More → Speaker Verification**. With verification off, any nearby speaker or recording can issue commands while Skyfall is listening. Your profile stays on this Mac for when you turn verification back on.
 - **A five-minute listening window.** Audio levels, ordinary chatter, typed input and the assistant’s replies do not renew it. Locking the Mac or putting it to sleep pauses the session.
 - **Short-term recall.** With **Remember for Two Hours** enabled, eligible questions, answers and facts carry across sessions and app restarts. A recalled exchange cannot authorize an action.
 - **Local workflows.** Follow-up selection, schedule and table calculations, a text-only reader, and checks before acting on a different window.
@@ -82,7 +176,7 @@ The first build downloads a pinned upstream runtime and speaker model. Onboardin
 | --- | ---: | --- |
 | Planner replay | 448 / 448 requests | 160 scripted sequences on generated data |
 | Request intent | 138 / 138 cases | Background speech, direct requests and follow-ups supplied as text |
-| Browser logic | 686 / 686 assertions | Navigation rules and table reasoning on fixtures |
+| Browser logic | 710 / 710 assertions | Navigation rules and table reasoning on fixtures |
 | Speaker comparison | 6 / 7 same-speaker matches · 0 / 14 other-speaker matches | Small public audio set |
 | Idle pause | 300.04 s / 300.08 s | After Start / after a simulated verified request |
 

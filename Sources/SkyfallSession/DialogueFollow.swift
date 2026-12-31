@@ -68,7 +68,7 @@ struct DialogueFollow: @unchecked Sendable {
         let embedded =
             ["is", "are", "was", "were"].contains(end) && words.count >= 5
             && LocalText.has(
-                #"\b(?:tell (?:me|us)|see|find out|check|explain|show me|let me know) (?:where|when|who|what|how (?:far|long|much|late))(?: and (?:when|where|who|what))? (?:(?:the|a|my|our|that|this|those|these|your) )?[\p{L}0-9]+(?: [\p{L}0-9]+){0,6} (?:is|are|was|were)$"#,
+                #"\b(?:(?:tell|show|remind) (?:me|us)|see|find out|check|explain|let (?:me|us) know) (?:where|when|who|what|how (?:far|long|much|late))(?: and (?:when|where|who|what))? (?:(?:the|a|my|our|that|this|those|these|your) )?[\p{L}0-9]+(?: [\p{L}0-9]+){0,6} (?:is|are|was|were)$"#,
                 LocalText.folded(text))
             && !LocalText.has(
                 #"\b(?:and|or|the|a|an|of|whose|to|which|where|when|what|then|name|who) (?:is|are|was|were)$"#,

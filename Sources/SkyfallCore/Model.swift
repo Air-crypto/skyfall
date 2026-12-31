@@ -93,6 +93,13 @@ public struct VerifyResult: Sendable {
 /// Receives the whole reply so far each time the model adds to it.
 public typealias ReplyProgress = @Sendable (String) -> Void
 
+/// The two kinds of evidence the local planner can request. Neither
+/// authorizes execution. Only the caller can bind an action to a target.
+public enum PlanOutput: Sendable {
+    case scores([Double])
+    case text(String)
+}
+
 public protocol Model: AnyObject {
     /// Backend name used in output.
     var name: String { get }
@@ -138,6 +145,10 @@ public protocol Model: AnyObject {
     /// question of its own. `instructions` are kept prepared between calls.
     func judge(instructions: String, question: String, answers: [String]) throws -> [Double]
 
+    /// Score the supplied single-token options, or decode a complete
+    /// short program when there are no options. Keep speech in the question.
+    func plan(instructions: String, question: String, answers: [String]?) throws -> PlanOutput
+
     /// Number of real engine inference calls made since creation or reset.
     var recordedCallCount: Int { get }
     /// Reset `recordedCallCount` to zero.
@@ -182,6 +193,13 @@ extension Model {
 
     public func judge(instructions: String, question: String, answers: [String]) throws -> [Double] {
         throw SkyfallError("judge is unsupported by \(name)")
+    }
+
+    public func plan(instructions: String, question: String, answers: [String]?) throws -> PlanOutput {
+        if let answers {
+            return .scores(try judge(instructions: instructions, question: question, answers: answers))
+        }
+        return .text(try generate(instructions + "\n" + question, maxTokens: planOutputTokens))
     }
 
     public var recordedCallCount: Int { 0 }
@@ -373,7 +391,23 @@ public func groundPoint(_ raw: String) -> (y: Int64, x: Int64)? {
 /// The text of one streamed message chunk: `content` is either a plain
 /// string or a list of content parts (mirrors `llm::text_from_message`).
 public func textFromMessage(_ message: String) throws -> String {
-    let value = try JSON.parse(message)
+    let value: JSONValue
+    do { value = try JSON.parse(message) }
+    catch {
+        // A token can start with a variation selector or combining mark
+        // that Swift groups with the preceding JSON quote as one Character.
+        // Decode just that valid UTF-8 envelope at the scalar/byte level.
+        guard message.unicodeScalars.contains(where:{ $0.properties.isGraphemeExtend || $0.value == 0x200D }),
+            let object = try? JSONSerialization.jsonObject(with:Data(message.utf8)) as? [String:Any]
+        else { throw error }
+        if let text = object["content"] as? String { return text }
+        if let parts = object["content"] as? [[String:Any]] {
+            return parts.compactMap { part in
+                part["type"] as? String == "text" ? part["text"] as? String : nil
+            }.joined()
+        }
+        throw error
+    }
     guard let content = value.get("content") else { return "" }
     switch content {
     case .string(let text):
@@ -465,6 +499,7 @@ public enum ModelRequest {
     /// Verification: does clicking this element perform the request?
     case verify(label: String, role: String, task: String)
     case judge(instructions: String, question: String, answers: [String])
+    case plan(instructions: String, question: String, answers: [String]?)
     case shutdown
 }
 
@@ -600,6 +635,10 @@ private func inferenceLoop(model: URL, libPath: URL, dispatchDir: URL, requests:
     var routerBase: Session?
     var judgeBase: Session?
     var judgeKey: String?
+    // Browser planning, control path scoring and control path generation.
+    // Only immutable instruction prefixes are cached. Per-request data
+    // goes into the short-lived clone returned by questionSession.
+    var planningPrefixes: [(key: String, base: Session)] = []
     var routerKey: String?
     var routerAppName: String?
     var routerSummary: String = ""
@@ -721,8 +760,36 @@ private func inferenceLoop(model: URL, libPath: URL, dispatchDir: URL, requests:
         case .judge(let instructions, let question, let answers):
             do {
                 guard let engine else { throw SkyfallError("engine not loaded") }
-                let result = try judgeOn(engine: engine, base: &judgeBase, baseKey: &judgeKey, instructions: instructions, question: question, answers: answers)
-                try? responses.send(.judged(result))
+                let session = try questionSession(engine: engine, base: &judgeBase, baseKey: &judgeKey,
+                    instructions: instructions, question: question, budget: 1)
+                let scores = try probabilities(session, answers: answers)
+                try? responses.send(.judged(scores))
+            } catch {
+                try? responses.send(.failed("\(error)"))
+            }
+        case .plan(let instructions, let question, let answers):
+            do {
+                guard let engine else { throw SkyfallError("engine not loaded") }
+                let prefix = questionPrefix(instructions)
+                var planBase: Session?
+                var planKey: String?
+                if let hit = planningPrefixes.firstIndex(where: { $0.key == prefix }) {
+                    planBase = planningPrefixes.remove(at: hit).base
+                    planKey = prefix
+                }
+                let session = try questionSession(engine: engine, base: &planBase, baseKey: &planKey,
+                    instructions: instructions, question: question, budget: planOutputTokens)
+                if let planBase, let planKey {
+                    if planningPrefixes.count >= 3 { planningPrefixes.removeFirst() }
+                    planningPrefixes.append((planKey, planBase))
+                }
+                if let answers {
+                    let scores = try probabilities(session, answers: answers)
+                    try? responses.send(.judged(scores))
+                } else {
+                    let text = try session.decode()
+                    try? responses.send(.generated(text))
+                }
             } catch {
                 try? responses.send(.failed("\(error)"))
             }
@@ -738,11 +805,13 @@ private func inferenceLoop(model: URL, libPath: URL, dispatchDir: URL, requests:
     shortcutBase?.delete()
     routerBase?.delete()
     judgeBase?.delete()
+    for entry in planningPrefixes { entry.base.delete() }
     base = nil
     shuffledBase = nil
     shortcutBase = nil
     routerBase = nil
     judgeBase = nil
+    planningPrefixes.removeAll()
     engine = nil
     requests.close()
     responses.close()
@@ -931,22 +1000,36 @@ private func routeOn(engine: Engine, base: inout Session?, baseKey: inout String
         }
     }
 
-private func judgeOn(
+private let planOutputTokens = 24
+
+private func questionPrefix(_ instructions: String) -> String {
+    "<|turn>system\n\(instructions)<turn|>\n<|turn>user\n"
+}
+
+/// Only the fixed instructions are cached. Clone before prefilling the
+/// request, even if a different utterance interrupted the previous one.
+private func questionSession(
     engine: Engine, base: inout Session?, baseKey: inout String?, instructions: String, question: String,
-    answers: [String]
-) throws -> [Double] {
-    let prefix = "<|turn>system\n\(instructions)<turn|>\n<|turn>user\n"
+    budget: Int
+) throws -> Session {
+    let prefix = questionPrefix(instructions)
     if base == nil || baseKey != prefix {
         let session = try engine.createSession(
-            SessionConfig(applyPromptTemplate: false, maxOutputTokens: 1, topK: 1, temperature: 0.0)
+            SessionConfig(applyPromptTemplate: false, maxOutputTokens: Int32(budget), topK: 1, temperature: 0.0)
         )
         try session.prefill(prefix)
         base = session
         baseKey = prefix
     }
     guard let session = try base?.clone() else { throw SkyfallError("judge session missing") }
-    try session.prefill("\(question)<turn|>\n<|turn>model\n")
+    try session.prefill(suffixText(question))
+    return session
+}
+
+private func probabilities(_ session: Session, answers: [String]) throws -> [Double] {
     let scores = try session.score(targets: answers)
+    guard !scores.isEmpty, scores.count == answers.count, scores.allSatisfy(\.isFinite)
+    else { throw SkyfallError("invalid score vector") }
     let peak = scores.max() ?? 0
     let weights = scores.map { exp($0 - peak) }
     let total = weights.reduce(0, +)
@@ -1276,6 +1359,17 @@ public final class FfiModel: Model {
         case .judged(let result): return result
         case .failed(let error): throw SkyfallError(error)
         default: throw SkyfallError("unexpected FFI response")
+        }
+    }
+
+    public func plan(instructions: String, question: String, answers: [String]?) throws -> PlanOutput {
+        _ = try ensureReady()
+        recordCall()
+        switch try request(.plan(instructions: instructions, question: question, answers: answers)) {
+        case .judged(let scores) where answers != nil: return .scores(scores)
+        case .generated(let text) where answers == nil: return .text(text)
+        case .failed(let error): throw SkyfallError(error)
+        default: throw SkyfallError("unexpected planning response")
         }
     }
 

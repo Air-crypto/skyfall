@@ -33,7 +33,7 @@ struct RecentExchange: Codable, Sendable, Equatable {
     }
     static func permitted(_ s: String) -> Bool {
         guard !s.isEmpty, s.utf8.count <= 6400, Dialogue.safeForMemory(s) else { return false }
-        let suspect =
+        let suspect: StaticString =
             #"(?i)(?:[\x00-\x08\x0b\x0c\x0e-\x1f\u202a-\u202e\u2066-\u2069]|(?:https?|ftp|file|smb)://|/(?:Users|private|Volumes|Library)/|~/|(?:^|\s)(?:sk-|gh[pousr]_|xox[a-z]-|AKIA)[a-z0-9_\-]{8,}|[a-z0-9_\-]{40,}|(?:\d[ .-]?){13,19}|\b(?:[0-9]{3}-[0-9]{2}-[0-9]{4}|passwords?|passcode|pass phrase|secret|private key|recovery phrase|login code|card security|security code|2fa|mfa|login pin|auth code|authentication code|verification|routing number|bank account|authorization|bearer|bearer token|session cookie|tokens?|my pin|reset link|do not remember|don'?t remember|off the record|incognito|private browsing)\b)"#
         return !LocalText.has(suspect, s)
     }
@@ -58,6 +58,17 @@ struct RecentExchange: Codable, Sendable, Equatable {
 /// to an older item. Only a new, empty store may start with a new key.
 /// There is no alternate-key attempt when opening or updating a journal.
 enum JournalKeySlot {
+    /// Local patch builds can have a dotted CFBundleVersion. Keep using
+    /// the parent build's namespace, including for a newly emptied store.
+    static func primaryBuild(_ version: String?) -> Int {
+        guard let version, (1...29).contains(version.utf8.count) else { return 0 }
+        let parts = version.split(separator: ".", omittingEmptySubsequences: false)
+        guard (1...3).contains(parts.count), parts.allSatisfy({
+            (1...9).contains($0.utf8.count) && $0.utf8.allSatisfy { (48...57).contains($0) }
+        }) else { return 0 }
+        return Int(parts[0]) ?? 0
+    }
+
     static func choose<T>(saved: Int, build: Int, empty: Bool, lookup: (Int) -> T?, commit: (Int) -> Void) -> T? {
         guard (0...999_999_999).contains(saved) else { return nil }
         if let existing = lookup(saved) { return existing }
@@ -104,7 +115,7 @@ private enum MemoryKey {
         defer { _ = SecKeychainSetUserInteractionAllowed(previous.boolValue) }
         let defaults = UserDefaults.standard
         let pref = diagnostic ? "skyfall.testJournalSlot" : "skyfall.recentJournalSlot"
-        let build = Int(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") ?? 0
+        let build = JournalKeySlot.primaryBuild(Bundle.main.infoDictionary?["CFBundleVersion"] as? String)
         return JournalKeySlot.choose(
             saved: defaults.integer(forKey: pref), build: build, empty: create,
             lookup: { slot in
@@ -385,6 +396,12 @@ enum Recall {
         let s = RecallScope.normalize(q)
         guard let scope = RecallScope.read(s, records: records, session: session, now: now) else { return [] }
         var rows = scope.rows
+        if let label = RememberedFact.namedField(q) {
+            // Keep the question / answer boundary. The final noun of one
+            // and the first word of the other are not a matching phrase.
+            rows = rows.filter { RememberedFact.describes($0, field: label) }
+            return Array(rows.suffix(scope.limit ?? 3).reversed())
+        }
         let notesOnly = RememberedFact.asksForNotes(q)
         let broad = LocalText.has(
             #"^(?:what (?:were we|was i|were you|did (?:i|we) (?:talk about|do)|was the last thing|was my last question)|where (?:did (?:we|i) (?:leave off|stop)|were we)|recap|summarize (?:the |our |my )?(?:last|previous)|pick up|catch me up|(?:what s|what is) in (?:your|our) memory|show (?:me )?(?:my |our )?(?:recent conversations?|conversation memory|recent requests|previous sessions?))\b"#,

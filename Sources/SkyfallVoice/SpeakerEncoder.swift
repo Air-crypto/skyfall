@@ -41,13 +41,15 @@ public final class SpeakerEncoder: @unchecked Sendable {
     /// enrollment and final commands. Certify this runtime on synthetic
     /// signals before giving the accelerator any microphone samples.
     public static func acceleratedWindows(model: URL, extended: Bool = false) -> SpeakerEncoder? {
+        acceleratedWindows(model: model, window: extended ? .extended : .brief)
+    }
+    public static func acceleratedWindows(model: URL, window: SpeakerWindowModel) -> SpeakerEncoder? {
         guard !Task.isCancelled else { return nil }
-        let window: SpeakerWindowModel = extended ? .extended : .brief
         return window.withModel(model) { file in
             guard !Task.isCancelled, let fast = SpeakerEncoder(model: file, threads: 2, window: window),
                 fast.dimension == 192, !Task.isCancelled, let cpu = SpeakerEncoder(model: model) else { return nil }
             var seed: UInt32 = 1
-            for size in [11200, 12800, 22380, 25600, window.limit - 31, window.limit] {
+            for size in [11200, 12800, 22380, 25600, window.limit - 31, window.limit] where size <= window.limit {
                 guard !Task.isCancelled else { return nil }
                 let wave = (0..<size).map { _ -> Float in
                     seed = seed &* 1664525 &+ 1013904223
@@ -87,7 +89,63 @@ public final class SpeakerEncoder: @unchecked Sendable {
         return normalized(sum)
     }
     public func encode(_ samples: [Float]) -> [Float]? {
-        guard samples.count <= (window?.limit ?? 320000), (11200...320000).contains(samples.count),
+        guard samples.count >= 11200 else { return nil }
+        return embedding(samples)
+    }
+
+    /// A neighboring speaker can dominate a wide comparison. When a
+    /// 700 ms interior window already disagrees with both sides, test
+    /// its central 480 ms against enrollment and the independent flanks.
+    /// This short excerpt can veto speech only. Never return its vector.
+    public func conflictsWithInterior(_ samples: [Float], reference: [Float],
+        flanks: [[Float]]) -> Bool {
+        guard window == nil, samples.count == 7680, reference.count == dimension,
+            !flanks.isEmpty, flanks.allSatisfy({ $0.isEmpty || $0.count == dimension })
+        else { return true }
+        guard let v = embedding(samples) else {
+            // A quiet center is not a second speaker.
+            return !(samples.reduce(Float(0)) { $0 + $1 * $1 } <= Float(samples.count) * 0.000002)
+        }
+        return Self.score(v, reference) < 0.20 && !flanks.contains { Self.score(v, $0) >= 0.32 }
+    }
+
+    /// Recheck a possible seam on two disjoint 480 ms intervals. Each
+    /// contains half the suspect interval and speech from just its own
+    /// side. Neither side can drown the other out. As with the short
+    /// veto, the embeddings never leave the encoder.
+    public func consistentSides(_ samples: ArraySlice<Float>, reference: [Float]) -> Bool {
+        guard window == nil, samples.count == 15360, reference.count == dimension,
+            let left = embedding(Array(samples.prefix(7680))),
+            Self.score(left, reference) >= 0.32,
+            let right = embedding(Array(samples.suffix(7680))),
+            Self.score(right, reference) >= 0.32 else { return false }
+        return Self.score(left, right) >= 0.32
+    }
+
+    /// An independently audible short ending can veto a command even
+    /// after the full recording has passed. It cannot authorize speech,
+    /// enroll a voice, or be used to improve a profile. Never extend it
+    /// with audio borrowed from the word on the other side of the pause.
+    public func conflictsWithEnding(_ ending: [Float], reference: [Float], before: [Float]) -> Bool {
+        guard window == nil, (3200..<11200).contains(ending.count), before.count == dimension,
+            reference.count == dimension, let v = embedding(ending) else { return true }
+        let owner = Self.score(v, reference)
+        let previous = Self.score(v, before)
+        let lead = Self.score(before, reference)
+        guard lead.isFinite, lead >= 0.32, owner.isFinite, previous.isFinite else { return true }
+        // Shorter fragments carry less speaker information. Compare
+        // both to enrollment and to the independent opening, taking
+        // a larger drop from an especially clear opening seriously.
+        let seconds = Float(ending.count) / 16000
+        let minimum = min(0.30, max(0.13, 0.65 * seconds - 0.11))
+        let continuity = minimum + 0.45 * max(0, lead - 0.60)
+        return owner < (seconds < 0.45 ? 0.07 : 0.13)
+            || previous < (seconds < 0.45 ? 0.07 : 0.10)
+            || 0.6 * owner + 0.4 * previous < continuity
+    }
+
+    private func embedding(_ samples: [Float]) -> [Float]? {
+        guard samples.count <= (window?.limit ?? 320000), (3200...320000).contains(samples.count),
             samples.allSatisfy({ $0.isFinite }),
             samples.reduce(Float(0), { $0 + $1 * $1 }) > Float(samples.count) * 0.000002
         else { return nil }

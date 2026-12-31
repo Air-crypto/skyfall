@@ -11,13 +11,17 @@ import CryptoKit
 /// This intentionally understands only one pinned ONNX export. Verify
 /// both digests before opening a native inference session. Other releases
 /// and unexpected layouts get the existing CPU implementation.
-enum SpeakerWindowModel: Int, Sendable {
+public enum SpeakerWindowModel: Int, Sendable {
+    case edge = 128
     case brief = 208
+    case phrase = 400
     case extended = 1024
 
     var fingerprint: String {
         switch self {
+        case .edge: return "cf79ef6d3dd0fe9bf534ea79e87b5d91ec35f07ff943e9fb254e182b7406713d"
         case .brief: return "90ac2d130f979053b71e1b784fa26329b301fe278b9dd769b0955a034889407f"
+        case .phrase: return "52977066bca9a7dd66183b0a37a2d4d5a8d8317e5548e237c05a93e386143cc5"
         case .extended: return "803463b3c0f368251c250fc03e1a696dd213efc07c9b15c4067d6fc6099f3138"
         }
     }

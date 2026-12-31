@@ -7,39 +7,176 @@ enum LocalText {
     /// Only literal patterns can enter this cache. Constructed expressions
     /// (which may contain words from a document) never become cache keys.
     private final class Grammar: @unchecked Sendable {
-        private let expressions = NSCache<NSString, NSRegularExpression>()
-        init() { expressions.countLimit = 512 }
+        // StaticString literals live for the life of this executable. Index
+        // by both address and byte count (two literals can share storage).
+        // This avoids bridging and hashing the regex text on every hit.
+        private struct Location: Hashable {
+            let start: UInt
+            let count: Int
+        }
+        private var expressions = [Location: NSRegularExpression]()
+        private let lock = NSLock()
+
         func compile(_ literal: StaticString) -> NSRegularExpression? {
-            let key = literal.description as NSString
-            if let prior = expressions.object(forKey: key) { return prior }
-            guard let regex = try? NSRegularExpression(pattern: key as String, options: .caseInsensitive) else { return nil }
-            expressions.setObject(regex, forKey: key)
-            return regex
+            guard literal.hasPointerRepresentation else {
+                return try? NSRegularExpression(pattern: literal.description, options: .caseInsensitive)
+            }
+            let key = Location(start: UInt(bitPattern: literal.utf8Start), count: literal.utf8CodeUnitCount)
+            if let prior = lock.withLock({ expressions[key] }) { return prior }
+            guard let regex = try? NSRegularExpression(pattern: literal.description, options: .caseInsensitive) else { return nil }
+            return lock.withLock {
+                if let prior = expressions[key] { return prior }
+                expressions[key] = regex
+                return regex
+            }
         }
     }
     private static let grammar = Grammar()
 
+    /// A single synchronous parse can revisit the same words hundreds
+    /// of times. Reuse results of fixed expressions within this
+    /// parse. This never holds speech evidence, permissions, actions or
+    /// window state. All of those must be checked at the time of use.
+    @TaskLocal private static var analysis: Analysis?
+
+    private final class Analysis: @unchecked Sendable {
+        enum Value {
+            case present(Bool)
+            case groups([String]?)
+            case replacement(String, String)
+        }
+        private struct Key: Hashable {
+            let regex: NSRegularExpression
+            let input: String
+
+            func hash(into hasher: inout Hasher) {
+                hasher.combine(ObjectIdentifier(regex))
+                hasher.combine(input)
+            }
+
+            // Canonically equivalent strings can have different UTF-16
+            // ranges and captures. Require byte-for-byte equality.
+            static func == (a: Self, b: Self) -> Bool {
+                a.regex === b.regex && a.input.utf8.elementsEqual(b.input.utf8)
+            }
+        }
+        private let lock = NSLock()
+        private var entries: [Key: Value]? = [:]
+
+        func get(_ regex: NSRegularExpression, _ text: String) -> Value? {
+            guard text.utf8.count <= 320 else { return nil }
+            return lock.withLock { entries?[Key(regex: regex, input: text)] }
+        }
+
+        func set(_ regex: NSRegularExpression, _ text: String, _ value: Value) {
+            guard text.utf8.count <= 320 else { return }
+            lock.withLock {
+                guard let count = entries?.count, count < 1024 else { return }
+                entries?[Key(regex: regex, input: text)] = value
+            }
+        }
+
+        // A child task can inherit the binding. Erase everything and
+        // prevent any later writes as soon as the synchronous scope exits.
+        func close() { lock.withLock { entries = nil } }
+        var open: Bool { lock.withLock { entries != nil } }
+    }
+
+    static func withAnalysis<T>(_ body: () throws -> T) rethrows -> T {
+        if analysis?.open == true { return try body() }
+        let pass = Analysis()
+        defer { pass.close() }
+        return try $analysis.withValue(pass, operation: body)
+    }
+
+    /// Build a fixed expression from shared pieces of grammar once.
+    /// Use only for type constants. A pattern that incorporates runtime
+    /// text still takes the uncached String overloads below.
+    struct Expression: Sendable {
+        private let regex: NSRegularExpression?
+
+        init(_ pattern: String) {
+            regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive)
+        }
+
+        func has(_ text: String) -> Bool {
+            LocalText.present(regex, text)
+        }
+
+        func match(_ text: String) -> [String]? {
+            LocalText.matching(regex, text)
+        }
+
+        func removingMatches(from text: String) -> String {
+            LocalText.replacing(regex, text, "")
+        }
+    }
+
+    // Most hypotheses are short and entirely ASCII. Collapse spaces
+    // and fold A-Z in one pass, including repeated task fragments. Fall
+    // back to the same Unicode rules for the entire string on the first
+    // non-ASCII scalar. Nothing here is retained between calls.
+    private static func ascii(_ s: String, alphanumeric: Bool) -> String? {
+        guard s.utf8.count <= 2048 else { return nil }
+        var result = [UInt8]()
+        result.reserveCapacity(s.utf8.count)
+        var space = false
+        for byte in s.utf8 {
+            guard byte < 128 else { return nil }
+            let lower = (65...90).contains(byte) ? byte + 32 : byte
+            let separator = alphanumeric
+                ? !(97...122).contains(lower) && !(48...57).contains(lower)
+                : lower == 32 || (9...13).contains(lower)
+            if separator {
+                space = !result.isEmpty
+            } else {
+                if space { result.append(32); space = false }
+                result.append(lower)
+            }
+        }
+        return String(decoding: result, as: UTF8.self)
+    }
+
     static func clean(_ s: String) -> String {
+        if let text = ascii(s, alphanumeric: false) { return text }
+        return unicode(s)
+    }
+    private static func unicode(_ s: String) -> String {
         let folded = s.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
             .replacingOccurrences(of: "’", with: "'")
             .replacingOccurrences(of: "\u{00a0}", with: " ")
         return replace(#"\s+"#, folded, " ").trimmingCharacters(in: .whitespacesAndNewlines)
     }
     static func tokens(_ text: String) -> [String] {
-        clean(text).components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
+        if let folded = ascii(text, alphanumeric: true) {
+            return folded.split(separator: " ").map(String.init)
+        }
+        return unicode(text).components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
     }
-    static func folded(_ s: String) -> String { tokens(s).joined(separator: " ") }
+    static func folded(_ s: String) -> String {
+        ascii(s, alphanumeric: true) ?? tokens(s).joined(separator: " ")
+    }
+    private static func contains(_ regex: NSRegularExpression?, _ s: String) -> Bool {
+        guard let regex else { return false }
+        return regex.rangeOfFirstMatch(in: s, range: NSRange(location: 0, length: s.utf16.count)).location != NSNotFound
+    }
+    private static func captures(_ match: NSTextCheckingResult, in source: NSString) -> [String] {
+        (0..<match.numberOfRanges).map {
+            let range = match.range(at: $0)
+            return range.location == NSNotFound ? "" : source.substring(with: range)
+        }
+    }
+    private static func first(_ regex: NSRegularExpression?, _ s: String) -> [String]? {
+        guard let hit = regex?.firstMatch(in: s, range: NSRange(location: 0, length: s.utf16.count)) else { return nil }
+        return captures(hit, in: s as NSString)
+    }
     private static func groups(_ regex: NSRegularExpression?, _ s: String, limit: Int) -> [[String]] {
         guard let re = regex else { return [] }
         let source = s as NSString
         var list = [[String]]()
         re.enumerateMatches(in: s, range: NSRange(location: 0, length: source.length)) { match, _, stop in
             guard let match else { return }
-            list.append(
-                (0..<match.numberOfRanges).map {
-                    let r = match.range(at: $0)
-                    return r.location == NSNotFound ? "" : source.substring(with: r)
-                })
+            list.append(captures(match, in: source))
             if list.count >= limit { stop.pointee = true }
         }
         return list
@@ -47,23 +184,48 @@ enum LocalText {
     static func groups(_ p: StaticString, _ t: String, limit: Int = 1) -> [[String]] {
         groups(grammar.compile(p), t, limit: limit)
     }
-    static func match(_ p: StaticString, _ t: String) -> [String]? { groups(p, t).first }
-    static func has(_ p: StaticString, _ t: String) -> Bool {
-        grammar.compile(p)?.firstMatch(in: t, range: NSRange(t.startIndex..., in: t)) != nil
+    private static func matching(_ regex: NSRegularExpression?, _ text: String) -> [String]? {
+        guard let regex else { return nil }
+        let pass = analysis
+        if case .groups(let groups) = pass?.get(regex, text) { return groups }
+        let result = first(regex, text)
+        pass?.set(regex, text, .groups(result))
+        return result
     }
+    private static func present(_ regex: NSRegularExpression?, _ text: String) -> Bool {
+        guard let regex else { return false }
+        let pass = analysis
+        if case .present(let found) = pass?.get(regex, text) { return found }
+        let found = contains(regex, text)
+        pass?.set(regex, text, .present(found))
+        return found
+    }
+    private static func replacing(_ regex: NSRegularExpression?, _ text: String, _ template: String) -> String {
+        guard let regex else { return text }
+        let pass = analysis
+        if case .replacement(let old, let result) = pass?.get(regex, text),
+            old.utf8.elementsEqual(template.utf8) { return result }
+        let result = regex.stringByReplacingMatches(in: text,
+            range: NSRange(location: 0, length: text.utf16.count), withTemplate: template)
+        if let pass, result.utf8.count <= 512, template.utf8.count <= 128 {
+            pass.set(regex, text, .replacement(template, result))
+        }
+        return result
+    }
+    static func match(_ p: StaticString, _ t: String) -> [String]? { matching(grammar.compile(p), t) }
+    static func has(_ p: StaticString, _ t: String) -> Bool { present(grammar.compile(p), t) }
     static func replace(_ p: StaticString, _ t: String, _ v: String = "") -> String {
-        guard let re = grammar.compile(p) else { return t }
-        return re.stringByReplacingMatches(in: t, range: NSRange(t.startIndex..., in: t), withTemplate: v)
+        replacing(grammar.compile(p), t, v)
     }
     // Prefer StaticString for literals. The String overloads preserve the
     // exact uncached behavior for runtime patterns, including interpolation.
     @_disfavoredOverload static func groups(_ p: String, _ t: String, limit: Int = 1) -> [[String]] {
         groups(try? NSRegularExpression(pattern: p, options: .caseInsensitive), t, limit: limit)
     }
-    @_disfavoredOverload static func match(_ p: String, _ t: String) -> [String]? { groups(p, t).first }
+    @_disfavoredOverload static func match(_ p: String, _ t: String) -> [String]? { first(try? NSRegularExpression(pattern: p, options: .caseInsensitive), t) }
     @_disfavoredOverload static func has(_ p: String, _ t: String) -> Bool {
         let re = try? NSRegularExpression(pattern: p, options: .caseInsensitive)
-        return re?.firstMatch(in: t, range: NSRange(t.startIndex..., in: t)) != nil
+        return contains(re, t)
     }
     @_disfavoredOverload static func replace(_ p: String, _ t: String, _ v: String = "") -> String {
         guard let re = try? NSRegularExpression(pattern: p, options: .caseInsensitive) else { return t }
@@ -178,6 +340,12 @@ struct LocalCalculation: Sendable, Equatable {
     struct Operation: Sendable, Equatable {
         var op: Op
         var value: Decimal
+        // “Take that away from 80” means 80 − the previous result.
+        var previousOnRight = false
+
+        func apply(to running: Decimal) -> Decimal? {
+            previousOnRight ? op.apply(value, running) : op.apply(running, value)
+        }
     }
     var first: Decimal
     var steps: [Operation]
@@ -186,7 +354,7 @@ struct LocalCalculation: Sendable, Equatable {
         var all = [Decimal]()
         var n = first
         for step in steps {
-            guard let r = step.op.apply(n, step.value) else { return [] }
+            guard let r = step.apply(to: n) else { return [] }
             n = r
             all.append(n)
         }
@@ -201,14 +369,14 @@ struct LocalCalculation: Sendable, Equatable {
             let a = i == 0 ? first : n[i - 1]
             let sign = steps[i].op.rawValue.replacingOccurrences(of: "*", with: "×").replacingOccurrences(
                 of: "/", with: "÷")
-            return
-                "\(ExactNumber.format(a)) \(sign) \(ExactNumber.format(steps[i].value)) = \(ExactNumber.format(n[i]))"
+            let (lhs, rhs) = steps[i].previousOnRight ? (steps[i].value, a) : (a, steps[i].value)
+            return "\(ExactNumber.format(lhs)) \(sign) \(ExactNumber.format(rhs)) = \(ExactNumber.format(n[i]))"
         }.joined(separator: ", ")
     }
     /// Only numeric tokens and four operators can reach Calculator. Every
     /// boundary is verified before the next key is allowed.
     var keys: [String]? {
-        guard value != nil, first >= 0, steps.allSatisfy({ $0.value >= 0 }) else { return nil }
+        guard value != nil, first >= 0, steps.allSatisfy({ $0.value >= 0 && !$0.previousOnRight }) else { return nil }
         var keys = usesPrevious ? [] : ExactNumber.format(first).map(String.init)
         for step in steps {
             keys.append(step.op.rawValue)
@@ -243,12 +411,58 @@ struct LocalCalculation: Sendable, Equatable {
         else { return nil }
         return "make that " + m[1]
     }
+    /// A list of explicit operands can span several decoder updates.
+    /// Split it only when spoken order and normal precedence agree.
+    /// Leave named operations, references and malformed input untouched.
+    private static func infixSteps(_ expression: String) -> [String] {
+        let tokens = LocalText.replace(
+            #"\s*(\b(?:times|divided by|plus|minus)\b|[+*/]|(?<=\d)-(?=\d)|(?<= )-(?= ))\s*"#,
+            expression, "|$1|").components(separatedBy: "|")
+        guard tokens.count >= 3, !tokens.count.isMultiple(of: 2),
+            tokens.count >= 5 || LocalText.has(#"\b(?:half|quarters?)\b"#, expression) else { return [expression] }
+        func number(_ raw: String) -> String? {
+            if ExactNumber.parse(raw) != nil { return raw }
+            if ["a half", "one half", "half"].contains(raw) { return "0.5" }
+            if ["a quarter", "one quarter"].contains(raw) { return "0.25" }
+            if raw == "three quarters" { return "0.75" }
+            guard let m = LocalText.match(#"^(.+) and ((?:a|one) (?:half|quarter)|three quarters)$"#, raw),
+                !LocalText.has(#"\b(?:point|negative|minus)\b|[.\-]"#, m[1]),
+                let whole = ExactNumber.parse(m[1]), whole >= 0 else { return nil }
+            let fourths = m[2].hasSuffix("half") ? 2 : m[2].hasPrefix("three") ? 3 : 1
+            return ExactNumber.format(whole + Decimal(fourths) / 4)
+        }
+        guard let first = number(tokens[0]) else { return [expression] }
+        var result = [String]()
+        var adding = false
+        for i in stride(from: 1, to: tokens.count, by: 2) {
+            guard let rhs = number(tokens[i+1]) else { return [expression] }
+            let op: String
+            switch tokens[i] {
+            case "times", "*": op = "times"
+            case "divided by", "/": op = "divided by"
+            case "plus", "+": adding = true; op = "plus"
+            case "minus", "-": adding = true; op = "minus"
+            default: return [expression]
+            }
+            if adding && (op == "times" || op == "divided by") { return [expression] }
+            result.append((i == 1 ? first + " " : "") + op + " " + rhs)
+        }
+        return result
+    }
     static func parse(
         _ text: String, previousValue: Decimal? = nil, prior: LocalCalculation? = nil, calculator: Bool = false
     ) -> Parsed {
-        let original = correction(text) ?? LocalText.request(text)
+        var original = correction(text) ?? LocalText.request(text)
         guard original.count <= 500 else { return .notMath }
-        if let parts = LocalText.match(#"^(?:tell me )?what (.+?) is$"#, original),
+        // A new turn can start with "and divide that by …". Keep the
+        // connector inside a number ("one hundred and two") or between
+        // operations. An initial conjunction never supplies a value.
+        if original.hasPrefix("and ") {
+            original = LocalText.replace(
+                #"^and (?=(?:divide|multiply|subtract|add|halve|double|triple|increase|decrease|take|plus|minus|times|(?:what(?: is|'s)|how much is) (?:a |one |three )?(?:half|third|quarters?) of )\b)"#,
+                original)
+        }
+        if let parts = LocalText.match(#"^(?:tell me,? )?what (.+?) is$"#, original),
             !LocalText.has(#"\b(?:calculator|instead|then|after|before|if|is|what)\b"#, parts[1]),
             case .plan(let plan) = parse("what is " + parts[1]),
             !plan.usesPrevious && !plan.steps.isEmpty && plan.value != nil {
@@ -269,12 +483,30 @@ struct LocalCalculation: Sendable, Equatable {
         let opening = s != original
         s = LocalText.replace(
             #"^(?:(?:calculate|compute|evaluate|work out|give me|tell me)(?:,? (?:what is|what's|whats|how much is))?|what is|what's|whats|how much is) +"#, s)
-        s = LocalText.replace(#" +(?:please|for me|in (?:the )?calculator(?: app)?)$"#, s)
+        // The recognizer often inserts a comma before a courtesy phrase.
+        // Preserve separators between numbers, operations and clauses.
+        s = LocalText.replace(#"(?:,? (?:please|for me)| in (?:the )?calculator(?: app)?)$"#, s)
+        s = LocalText.replace(#"\ba (hundred|thousand)\b"#, s, "one $1")
         s = LocalText.replace(#"(?<=[0-9]),(?=[0-9]{3}(?![0-9]))"#, s)
         s = LocalText.replace(#"(?<=[0-9])\s*[x×]\s*(?=[0-9])"#, s, " * ").replacingOccurrences(of: "÷", with: "/")
             .replacingOccurrences(of: "−", with: "-")
         s = LocalText.replace(#"(?<=[a-z])-(?=[a-z])"#, s, " ")
         s = LocalText.replace(#"\bmultiplied by\b"#, s, "times")
+        // Keep partial numbers or a qualified quantity ("half of
+        // that budget") out of the previous-answer path. The full
+        // operand must itself be a decimal or a supported reference.
+        if LocalText.has(#"\bof\b"#, s),
+            let fraction = LocalText.match(
+                #"^((?:a |one )?(?:half|third|quarter)|three quarters) of ([a-z0-9 .\-]+)$"#, s),
+            previous.contains(fraction[2]) || ExactNumber.parse(fraction[2]) != nil {
+            let part = fraction[1]
+            if part == "three quarters" {
+                s = "multiply " + fraction[2] + " by 0.75"
+            } else {
+                let by = part.hasSuffix("half") ? "2" : (part.hasSuffix("third") ? "3" : "4")
+                s = "divide " + fraction[2] + " by " + by
+            }
+        }
         if calculator || previousValue != nil,
             let m = LocalText.match(
                 #"^(?:(?:actually|no|sorry)[, ]+)?(?:make that|make it|i meant|use) (.+?)(?: instead)?$"#, s),
@@ -287,7 +519,7 @@ struct LocalCalculation: Sendable, Equatable {
             return plan.value == nil ? .refuse("That calculation is undefined.") : .plan(plan)
         }
         let named = LocalText.has(
-            #"^(?:add|plus|subtract|minus|take away|multiply|divide|times|double|triple|halve|increase|decrease)\b"#,
+            #"^(?:add|plus|subtract|minus|take (?:away|(?:that|it|this|the result) away)|multiply|divide|times|double|triple|halve|increase|decrease)\b"#,
             s)
         let binary = LocalText.has(
             #"(?:\b(?:plus|minus|times|divided by|percent of)\b|[+*%/]|[0-9]\s*-\s*[0-9])"#, s)
@@ -307,21 +539,35 @@ struct LocalCalculation: Sendable, Equatable {
         // operand still has to parse and every step must use the last value.
         guard !s.contains("|") else { return .refuse(invalid) }
         s = LocalText.replace(
-            #"(?:[.,;!?]? +(?:and +)?(?:then|now) +|[.,;!?]? +and +|[.,;!?] +)(?=(?:add|multiply|subtract|divide|halve|double|triple|increase|decrease|take away)\b)"#,
+            #"(?:[.,;!?]? +(?:and +)?(?:then|now) +|[.,;!?]? +and +|[.,;!?] +)(?=(?:add|multiply|subtract|divide|halve|double|triple|increase|decrease|take (?:away|(?:that|it|this|the result) away)|plus|minus|times|what is|what's|how much is)\b)"#,
+            s, "|")
+        // The recognizer sometimes drops punctuation. An imperative with
+        // an explicit reference is a new step. "Divided by" inside a
+        // single expression must stay with its original operands.
+        s = LocalText.replace(
+            #" +(?=(?:divide|multiply|increase|decrease|halve|double|triple|take|subtract) (?:that|it|this|the result)\b)"#,
             s, "|")
         // Retain the original "then plus ten" shorthand.
         s = LocalText.replace(#",? +(?:and +)?then +"#, s, "|")
-        let parts = s.components(separatedBy: "|")
-        guard (1...6).contains(parts.count) else { return .refuse(invalid) }
+        // The utterance is already length bounded. Verify every step,
+        // however many fit. Calculator's key and action limits still apply.
+        let parts = s.components(separatedBy: "|").flatMap(infixSteps)
         var plan = LocalCalculation(first: 0, steps: [], usesPrevious: false)
         var current = previousValue
-        for (index, p) in parts.enumerated() {
+        for (index, part) in parts.enumerated() {
+            let p = index == 0 ? part : LocalText.replace(#"^(?:what is|what's|how much is) +"#, part)
             var left = ""
             var right = ""
             var op = Op.add
-            var reverse = false
+            var previousOnRight = false
             var percent = false
-            if let m = LocalText.match(#"^(double|triple|halve)(?: (.*))?$"#, p) {
+            if let m = LocalText.match(
+                #"^(?:take (that|it|this|the result) away|subtract (that|it|this|the result)) from (.+)$"#, p) {
+                left = m[1].isEmpty ? m[2] : m[1]
+                right = m[3]
+                op = .subtract
+                previousOnRight = true
+            } else if let m = LocalText.match(#"^(double|triple|halve)(?: (.*))?$"#, p) {
                 left = m[2]
                 right = m[1] == "triple" ? "3" : "2"
                 op = m[1] == "halve" ? .divide : .multiply
@@ -351,7 +597,7 @@ struct LocalCalculation: Sendable, Equatable {
                     op = .subtract
                 }
                 let separators = LocalText.groups(" (?:\(glue)) ", arg, limit: 8)
-                var pairs = [(String, String, Bool)]()
+                var pairs = [(String, String)]()
                 var start = arg.startIndex
                 for sep in separators {
                     guard let r = arg.range(of: sep[0], range: start..<arg.endIndex) else { break }
@@ -361,11 +607,11 @@ struct LocalCalculation: Sendable, Equatable {
                     let back = [" from ", " to ", " into "].contains(sep[0])
                     let (x, y) = back ? (b, a) : (a, b)
                     if ExactNumber.parse(x) != nil || previous.contains(x), ExactNumber.parse(y) != nil {
-                        pairs.append((x, y, back))
+                        pairs.append((x, y))
                     }
                 }
                 if pairs.count == 1 {
-                    (left, right, reverse) = pairs[0]
+                    (left, right) = pairs[0]
                 } else if pairs.isEmpty {
                     right = LocalText.replace(#"^(?:it |that |the result )?by "#, arg)
                     if ExactNumber.parse(right) == nil { return fail() }
@@ -411,10 +657,10 @@ struct LocalCalculation: Sendable, Equatable {
             }
             let rhs = percent ? x * y / 100 : y
             if op == .divide && rhs == 0 { return .refuse("Division by zero is undefined.") }
-            guard let next = op.apply(x, rhs) else { return .refuse("That number is outside the supported range.") }
-            plan.steps.append(Operation(op: op, value: rhs))
+            let step = Operation(op: op, value: rhs, previousOnRight: previousOnRight)
+            guard let next = step.apply(to: x) else { return .refuse("That number is outside the supported range.") }
+            plan.steps.append(step)
             current = next
-            _ = reverse
         }
         guard plan.value != nil else { return fail() }
         return .plan(plan)

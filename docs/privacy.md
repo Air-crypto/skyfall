@@ -6,19 +6,23 @@ Skyfall is a local assistant with extensive access when you allow it to control 
 
 - **Paused on launch.** A regular launch starts the menu item without starting the speech or planning engines. Completing first-run setup may require separate permission prompts.
 - **Start Skyfall.** The five-minute window begins. The orb appears briefly and then tucks away. The menu shows the remaining time. You can bring the orb back with **More → Show Skyfall**.
-- **While active.** Voice activity runs locally. The speaker check examines each audio span before Parakeet transcribes it, including overlapping windows of longer speech. Hands-free mode can process verified portions while you are speaking. A match alone cannot keep the session open.
-- **While listening.** Once an enrolled listener starts, Skyfall can warm the local planner with a fixed example. During a pause it can transcribe verified speech early and score the intent of a possible launch. A changed recording or voice profile invalidates the prepared result. Skyfall verifies the final segment separately. Preparing an intent does not read the screen, start a task or extend the listening window.
-- **Capturing speech.** The microphone passes short blocks of samples to the local recognizer. If the audio device changes or drops samples, Skyfall abandons the interrupted speech. Pause briefly before repeating the whole request. An extra local speaker check can use Core ML on external power. The final speaker check still runs separately.
-- **Following several instructions.** Skyfall uses local word timestamps to check for a speaker change between steps. For “Open Calendar, then Maps,” it checks the voice at the end of the second step as well as the entire utterance. Short names, a change in background noise or a misplaced word boundary can make it stop. A completed step can remain in effect. Check the current window before repeating only the missing step.
-- **Switching windows.** If your settings allow it, Skyfall can bring an already open, single-window app forward while you finish speaking. You may see a brief switch while you qualify or change your request. A correction can restore the previous window for up to eight seconds when both windows still match and there has been no intervening input. An explicitly named replacement needs fresh speech evidence. Switching windows cannot reverse typing, opening a URL or sending anything. A noisy room, a different voice or a late correction can prevent a rollback.
+- **Speaker verification.** Matching is on by default. Stop Skyfall, then choose **More → Speaker Verification** to change it. When off, any nearby speaker or recording can make requests, use available conversation context and reset the five-minute timer. The menu shows “Any voice”. This setting skips identity checks and learning. Your saved voice profile stays on this Mac for when you turn matching back on.
+- **With verification on.** Voice activity runs locally. The speaker check examines each audio span before Parakeet transcribes it, including overlapping windows of longer speech. Hands-free mode can process verified portions while you are speaking. A match alone cannot keep the session open.
+- **While listening.** When listening starts, Skyfall can warm the local planner with a fixed example. With verification on, the local recognizer can prepare text after a preliminary match while the full speaker checks finish. A changed recording, profile or request invalidates the corresponding preparation. In this mode Skyfall verifies the final segment separately. Preparing an intent cannot read the screen, perform a browser action or extend the listening window.
+- **Planning in the browser.** The local browser planner receives the request text, a supported site name when available and whether there was a recent search. It receives no page contents, URLs from browser history, voice profile or screen images. The model chooses operations. Skyfall binds destinations and search terms to your words and checks the actual browser before acting. A website still receives normal network requests when you visit or search it. A cancellation can stop pending actions. It cannot recall a request already sent.
+- **Capturing speech.** The microphone passes short blocks of samples to the local recognizer. If the audio device changes or drops samples, Skyfall abandons the interrupted speech. Pause briefly before repeating the whole request. On supported Macs, progress checks can use Core ML for voice comparisons and Metal for word timing, including on battery. The CPU handles the final transcript and, when enabled, the full speaker check.
+- **Following several instructions.** With verification on, Skyfall uses local word timestamps to check for a speaker change between steps. For “Open Calendar, then Maps,” it checks the voice at the end of the second step as well as the entire utterance. Short names, a change in background noise or a misplaced word boundary can make it stop. A completed step can remain in effect. Check the current window before repeating only the missing step.
+- **Switching windows.** If your settings allow it, Skyfall can bring an already open, single-window app forward while you finish speaking. You may see a brief switch while you qualify or change your request. A correction can restore the previous window for up to eight seconds when both windows still match and there has been no intervening input. When you say “actually, I meant …”, the replacement must resolve to a different explicit target. A separate correction requires a recent switch in the same listening session. Switching windows cannot reverse typing, opening a URL or sending anything. A noisy room, a different voice or a late correction can prevent a rollback.
 - **Talking to someone else.** To resume after a side conversation, say “Skyfall” and name the next app. The listener can misinterpret who you are addressing. Pause Skyfall from the menu bar when you want private conversation or need to prevent any switches.
+- **Switching tabs.** A verified request for an adjacent tab can select it while you are still speaking. For up to eight seconds, a correction can switch back if the original tab strip and window are unchanged and you haven't taken control. An opposite direction is relative to the original selection. Switching back leaves any activity triggered by showing the tab in place. A new tab, a search and a form submission cannot use this preview.
+- **Reading a window.** An explicit question about a visible field or total can start local text recognition during the pause. This requires an allowed foreground window, matching speech readings and a strong voice match. Skyfall compares two captures of that window at different resolutions. It discards an unfinished read when speech resumes or the window changes. Reusing the answer requires a fresh match of the question, voice profile, input session and window. The captures are transient. The question and answer are subject to the usual history settings.
 - **While tasks are running.** The in-memory queue holds at most 32 KiB of pending text, with up to 4 KiB per task. Independent items expire after 90 seconds. Steps that rely on a previous action or launch expire after 15 seconds. Every step goes through the usual permission checks. Use **Cancel Current Request** if a spoken stop is too short to verify.
-- **Timeout.** Input stops. A request already in progress may finish with the microphone off, subject to a four-minute limit. A pending confirmation cannot keep listening alive. Lock and sleep pause the session.
+- **Timeout.** The microphone closes after five minutes without a request. An approved task can continue with the mic off while verified progress renews a four-minute deadline. Waiting for a confirmation, pausing or running out of time ends unattended work. Lock and sleep pause the session. A picture changing never counts as progress.
 - **Stop Skyfall.** Stops listening, cancels the current request and releases the local engines. **Cancel Current Request** stops just that request. Hiding the orb leaves an active session running.
 
 The [speaker check](../Sources/SkyfallSession/OwnerVoice.swift), [intent rules](../Sources/SkyfallSession/OwnerRequest.swift) and [timer](../Sources/SkyfallApp/ListeningWindow.swift) are separate. The timer counts from the accepted utterance, even if the answer takes time. Keyboard input and assistant replies leave the deadline unchanged. The [intent retry](../Sources/SkyfallSession/LocalInterpretation.swift) gives local Gemma the current request. Generated text cannot supply a new domain, a keystroke or a permission grant.
 
-A voiceprint can match the wrong person, reject a short command or match a recording. An enrolled speaker giving a direct instruction to someone else can extend the timer. The profile helps filter unwanted speech. Keep macOS security controls and action confirmations enabled for sensitive work.
+A voiceprint can match the wrong person, reject a short command or match a recording. In longer requests Skyfall also compares short stretches in the middle with the speech on either side. This can catch some speaker changes. A similar voice, a brief interruption or overlapping speech can still pass. An enrolled speaker giving a direct instruction to someone else can extend the timer. Keep macOS security controls and action confirmations enabled for sensitive work.
 
 ## Correcting a missed voice check
 
@@ -51,7 +55,28 @@ The [recent journal](../Sources/SkyfallSession/RecentMemory.swift) uses AES-GCM 
 
 Use **History & drafts → Remember for Two Hours** to control future recall. Turning it off clears the journal. **History & drafts → Clear Conversations** clears the journal without deleting drafts or the action log. Removing a profile also clears recent memory and requires Mac authentication. The sensitive-text filters can miss private material. Action history is a separate readable local log that may include request text, target names and results. Review both controls before sharing a Mac.
 
+## Visual Answers
+
+The picture is a separate local process pipeline. Skyfall can send short
+transcript fragments, recent related requests and checked activity hints
+to its local Gemma helper. Subject phrases can go to a second helper if the
+[optional 3D pack](visuals.md) is present. Both use private pipes. The
+visualizer does not receive microphone samples, screenshots, pasted content,
+page contents, voice embeddings or the action model's replies. Its filters
+skip likely secrets and dictation. Ordinary speech can still be personal.
+
+Generated views, masks and points stay in process memory. Skyfall can retain
+the visible picture, a small return cache of completed shapes and the last
+eligible prompt for a follow-up. It clears the visible task on cancellation,
+pause or lock. Visual prompts and generated pictures have no separate disk
+history. The main assistant's conversation and action history settings still
+apply. Use **More → Visual Answers** to turn off the feature.
+
 ## What can leave the Mac
+
+Manually preparing the 3D pack downloads public model files from Hugging Face
+unless you provide a local input directory. Its host and file servers receive
+ordinary download requests. No visual request is included.
 
 Build and onboarding fetch the files identified in [the notices](../THIRD_PARTY_NOTICES.md). Local inference does not require a hosted model API. A website you visit, a web search you request, or an app you control can still transfer data according to its own settings. Files can also be included in local backups.
 

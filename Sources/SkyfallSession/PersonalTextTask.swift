@@ -154,6 +154,26 @@ enum PersonalTextTask {
         guard let e = area(surface) else { return nil }
         return PersonalCommands.attr(e, "AXValue") as? String
     }
+    /// A provisional quote cannot expose off-screen text or supersede a
+    /// selection. Check both ranges before asking AX for any content.
+    static func visibleNote(_ surface: PersonalSurface) -> String? {
+        guard let e = area(surface),
+            let n = PersonalCommands.attr(e, "AXNumberOfCharacters") as? Int,
+            (1...4096).contains(n) else { return nil }
+        func range(_ name: String) -> CFRange? {
+            guard let raw = PersonalCommands.attr(e, name), CFGetTypeID(raw) == AXValueGetTypeID()
+            else { return nil }
+            let value = unsafeDowncast(raw, to: AXValue.self)
+            var range = CFRange()
+            guard AXValueGetType(value) == .cfRange, AXValueGetValue(value, .cfRange, &range) else { return nil }
+            return range
+        }
+        guard let visible = range("AXVisibleCharacterRange"), visible.location == 0, visible.length == n,
+            let selected = range("AXSelectedTextRange"), selected.length == 0, (0...n).contains(selected.location),
+            let body = PersonalCommands.attr(e, "AXValue") as? String, body.utf16.count == n
+        else { return nil }
+        return body
+    }
     static func selection(_ surface: PersonalSurface) -> String? {
         guard let e = area(surface) else { return nil }
         return PersonalCommands.attr(e, "AXSelectedText") as? String

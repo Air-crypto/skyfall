@@ -69,24 +69,49 @@ func axCopyAttribute(_ element: AXUIElement, _ attribute: String) -> (CFTypeRef?
 
 /// Several attributes in one round trip. Missing attributes are omitted.
 func axCopyAttributes(_ element: AXUIElement, _ names: [String]) -> [String: CFTypeRef] {
+    axAttributes(element, names, strict: false) ?? [:]
+}
+
+/// A window or tab identity must not silently treat a failed AX call
+/// as evidence that a sheet, loading indicator or document is absent.
+public func axLiveAttributes(_ element: AXUIElement, _ names: [String]) -> [String: CFTypeRef]? {
+    axAttributes(element, names, strict: true)
+}
+
+private func axAttributes(_ element: AXUIElement, _ names: [String], strict: Bool) -> [String: CFTypeRef]? {
+    func absent(_ code: Int32) -> Bool {
+        code == AXError.noValue.rawValue || code == AXError.attributeUnsupported.rawValue
+    }
+    func individually() -> [String: CFTypeRef]? {
+        var fallback: [String: CFTypeRef] = [:]
+        for name in names {
+            let (value, code) = axCopyAttribute(element, name)
+            if code == 0, let value { fallback[name] = value }
+            else if strict && !absent(code) { return nil }
+        }
+        return fallback
+    }
     var out: CFArray?
     let error = AXUIElementCopyMultipleAttributeValues(
         element, names as CFArray, AXCopyMultipleAttributeOptions(), &out
     )
     guard error == .success, let values = out as? [CFTypeRef], values.count == names.count else {
-        var fallback: [String: CFTypeRef] = [:]
-        for name in names {
-            let (value, code) = axCopyAttribute(element, name)
-            if code == 0, let value { fallback[name] = value }
-        }
-        return fallback
+        return individually()
     }
     var result: [String: CFTypeRef] = [:]
     for (name, value) in zip(names, values) {
         if CFGetTypeID(value) == AXValueGetTypeID(), AXValueGetType(value as! AXValue) == .axError {
+            if strict {
+                var code = AXError.failure
+                guard AXValueGetValue(value as! AXValue, .axError, &code), absent(code.rawValue)
+                else { return individually() }
+            }
             continue
         }
-        if CFGetTypeID(value) == CFNullGetTypeID() { continue }
+        if CFGetTypeID(value) == CFNullGetTypeID() {
+            if strict { return individually() }
+            continue
+        }
         result[name] = value
     }
     return result

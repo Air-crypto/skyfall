@@ -2,6 +2,7 @@ import AVFoundation
 import AppKit
 import Combine
 import CoreGraphics
+import LocalAuthentication
 import SkyfallCore
 import SkyfallL10n
 import SkyfallOnboarding
@@ -924,6 +925,7 @@ final class RequestFieldController: NSObject, NSTextFieldDelegate {
     /// The app in front is getting the keyboard back.
     var keyboardReturns: (() -> Void)?
     var draftChanged: (() -> Void)?
+    var previewDraft: ((String) -> Void)?
     private var floating = false
     private let scroll = NSScrollView()
     let editor: OrbEditor
@@ -1083,6 +1085,7 @@ final class RequestFieldController: NSObject, NSTextFieldDelegate {
         measureDraft(field.currentEditor()?.string ?? field.stringValue)
     }
     private func measureDraft(_ value: String) {
+        previewDraft?(value)
         let next = FloatingDraft(value)
         guard next != draft else { return }
         draft = next
@@ -1403,6 +1406,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var expiry: Task<Void, Never>?
     private var reveal: Task<Void, Never>?
     private var finishingID: String?
+    private var finishingCheck: ContinuousClock.Instant?
     private var resumeInput = false
     private var sessionButton: NSMenuItem?
     private var sessionDetail: NSMenuItem?
@@ -1410,6 +1414,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var learnVoiceItem: NSMenuItem?
     private var showItem: NSMenuItem?
     private var voiceItem: NSMenuItem?
+    private var speakerCheckItem: NSMenuItem?
+    private let visuals = AnswerVisuals()
+    private var visualItem: NSMenuItem?
+    private var changingSpeakerCheck = false
     private var clockTimer: Timer?
     private var menuIcon = ""
     private var powerObservers: [NSObjectProtocol] = []
@@ -1427,13 +1435,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var powerTestDriver: (any SessionDriver)?
         var powerTestMenu: NSMenu?
         var powerTestNow: ContinuousClock.Instant?
+        var powerTestProgress: ContinuousClock.Instant?
         var inspectedWindow: ListeningWindow { window }
         var inspectingCleanup: Bool { closing }
         var inspectedPaused: Bool {
             !enabled && !closing && !typing.isOn && session == nil && driver == nil && startup == nil
                 && eventTask == nil && expiry == nil && reveal == nil && tickTimer == nil && clockTimer == nil
                 && globalMonitor == nil && localMonitor == nil && typeHotKey == nil && !panels.barPanel.isVisible
-                && !panels.cardPanel.isVisible && !panels.answerPanel.isVisible && !field.isShown
+                && !panels.cardPanel.isVisible && !panels.answerPanel.isVisible && !field.isShown && visuals.idle
         }
         func testMenuLaunch() { start() }
         func testDeadline() { checkExpiry() }
@@ -1476,7 +1485,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         startSession(demo: false)
         if !inspecting {
             if onboarding == nil { installOnboarding() }
-            if !OwnerVoice.shared.hasProfile { OwnerPanel.shared.show() }
+            if OwnerVoice.shared.verifiesSpeaker && !OwnerVoice.shared.hasProfile { OwnerPanel.shared.show() }
             if settings.idleBar != .hidden { revealBriefly() }
         }
         scheduleExpiry()
@@ -1501,6 +1510,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard managed, window.accepted(at: at, now: currentTime) else { return }
         if finishingID != nil {
             finishingID = nil
+            finishingCheck = nil
             if resumeInput && !typing.isOn && settings.micEnabled { session?.setMicEnabled(true) }
             resumeInput = false
         }
@@ -1532,15 +1542,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             (driver as? RealSession)?.hasOwnerRequest(id) ?? inspecting,
             finishingID == nil || finishingID == id
         {
-            guard finishingID == nil else { return }
-            finishingID = id
-            resumeInput = snapshot.micEnabled
-            session?.setMicEnabled(false)
-            updateMenuState(snapshot: snapshot)
+            if finishingID == nil {
+                finishingID = id
+                resumeInput = snapshot.micEnabled
+                session?.setMicEnabled(false)
+                updateMenuState(snapshot: snapshot)
+            }
+            // The deadline is per request. UI updates, plans and input
+            // notifications cannot add time, even while an image is visible.
+            if let next = finishingCheck, currentTime < next { return }
+            var next = (driver as? RealSession)?.finishingDeadline(id,since:deadline)
+            #if SKYFALL_TEST_POWER
+                if inspecting { next = powerTestProgress ?? deadline.advanced(by:.seconds(240)) }
+            #endif
+            guard let next, currentTime < next else { pauseSession(); return }
+            finishingCheck = next
             expiry?.cancel()
             expiry = Task { @MainActor [weak self] in
-                do { try await Task.sleep(for: .seconds(240)) } catch { return }
-                if self?.finishingID == id { self?.pauseSession() }
+                guard let delay = self?.currentTime.duration(to:next) else { return }
+                do { try await Task.sleep(for:delay) } catch { return }
+                guard let self, self.finishingID == id, self.finishingCheck == next else { return }
+                self.finishingCheck = nil
+                self.checkExpiry()
             }
             return
         }
@@ -1549,9 +1572,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func pauseSession() {
         guard managed, window.isOpen, !closing else { return }
+        visuals.shutdown()
         window.stop()
         closing = true
         finishingID = nil
+        finishingCheck = nil
         resumeInput = false
         expiry?.cancel()
         expiry = nil
@@ -1700,8 +1725,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.renderPanels(snapshot: self.store.snapshot)
         }
         field.draftChanged = panels.orb.refresh
+        field.previewDraft = { [weak self] text in
+            guard let self, self.managed, self.enabled, !self.inspecting else { return }
+            self.visuals.receive(text, preview: true)
+        }
         field.submit = { [weak self] text in self?.submitTyped(text) }
         field.cancel = { [weak self] in
+            self?.visuals.hide()
             (self?.driver as? RealSession)?.typingEndedByEscape()
             self?.endTyping()
         }
@@ -1789,7 +1819,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if !managed { installOnboarding() }
         installMenuBar()
-        if !managed, !demo, requestText == nil, !OwnerVoice.shared.hasProfile {
+        if !managed, !demo, requestText == nil, OwnerVoice.shared.verifiesSpeaker, !OwnerVoice.shared.hasProfile {
             OwnerPanel.shared.show()
         }
         if !managed { installTypeShortcut() }
@@ -1913,10 +1943,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 voiceEngine: settings.voiceEngine
             )
             real.threshold = settings.threshold
-            // Pause-time speech preparation does no planning or execution.
-            // Keep enough silence for a mid-command correction or aside.
+            if managed && !inspecting {
+                real.setVisualReplies(visuals.enabled)
+                real.onVisualPreview = { [weak self, weak real] words in
+                    guard let self, let real, self.driver === real, self.enabled, !self.typing.isOn else { return }
+                    self.visuals.receive(words, preview: true)
+                }
+            }
+            // Give a correction or aside one more detector frame. The
+            // parallel timing path can count quiet already in the audio.
             real.speculativeDecide = false
-            real.vadSilenceMs = 316
+            real.vadSilenceMs = VoiceEngine.listeningSilenceMs
             real.pointing = settings.pointing
             real.confirmAppLaunches = settings.confirmAppLaunches
             real.confirmRoutineActions = settings.confirmRoutineActions
@@ -1973,6 +2010,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         voiceHealth.reset()
         let checkVoice = !demo
         eventTask = Task { [weak self] in
+            // Start optional work once, after a successful microphone
+            // start. A request at any time can use the models on demand.
+            var visualWarmup: Task<Void,Never>?
+            defer { visualWarmup?.cancel() }
             for await event in newSession.events {
                 guard self?.session === newSession, !Task.isCancelled else { return }
                 if case .inputLevel = event, let self, self.managed, !self.inspecting,
@@ -1989,12 +2030,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 if case .state(.listening) = event, let self, self.typing.isOn, !self.settings.holdToTalk {
                     self.muteForTyping()
                 }
+                if case .state(.listening) = event, visualWarmup == nil, let self,
+                   self.managed, self.enabled, !self.inspecting, self.visuals.enabled {
+                    visualWarmup = Task { @MainActor [weak self] in
+                        // Give the action model first use of the accelerator.
+                        do { try await Task.sleep(for:.milliseconds(650)) } catch { return }
+                        guard let self, self.session === newSession, self.enabled,
+                              self.store.snapshot.micEnabled, !self.typing.isOn else { return }
+                        self.visuals.warm()
+                    }
+                }
                 if case .responseDone = event, let self, self.closedCard.hides(self.store.snapshot) {
                     self.store.snapshot.dismissed = true
                 }
-                if case .requestStarted = event {
+                if case .requestStarted(let id,let text) = event {
+                    if let self, self.managed, self.enabled, !self.inspecting {
+                        self.visuals.receive(text, preview:false, id:id)
+                    }
                     self?.typing.sent = false
                     self?.typing.asked = false
+                }
+                if let self, self.managed, self.enabled, !self.inspecting {
+                    self.visuals.observe(event,id:self.store.snapshot.request?.id)
                 }
                 // The session may refuse "all apps" and go back to asking.
                 if case .actingPolicy(let policy) = event, let self, !demo {
@@ -2112,12 +2169,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func stopRequest() {
+        visuals.hide()
         session?.globalStop()
     }
 
     /// The card's close button. A finished request is put away, any other is
     /// stopped. Whoever types their requests can go on with the next one.
     func closeCard() {
+        visuals.hide()
         if store.snapshot.response != nil {
             store.snapshot.dismissed = true
             (driver as? RealSession)?.dismissQuestion()
@@ -2420,6 +2479,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         // Esc in the request field belongs to the field.
         if field.isKey { return false }
+        visuals.hide()
         if store.snapshot.policy != .showOnly && store.snapshot.isActive() {
             stopRequest()
             return true
@@ -2488,6 +2548,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add("Clear Conversations", #selector(clearRecentMemory), in: history)
         add(l10n.string("menu.settings", table: .app), #selector(openSettings), key: ",", symbol: "gearshape")
         let more = group("More", symbol: "ellipsis.circle")
+        if managed {
+            speakerCheckItem = add("Speaker Verification", #selector(toggleSpeakerCheck), in: more)
+            visualItem = add("Visual Answers", #selector(toggleVisuals), in: more)
+            visualItem?.state = visuals.enabled ? .on : .off
+        }
         add("Voice commands…", #selector(showPersonalGuide), in: more)
         showItem = add("Show Skyfall", #selector(toggleBar), in: more)
         resetMenuItem = add(l10n.string("menu.reset", table: .app), #selector(resetHUDPosition), in: more)
@@ -2600,13 +2665,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if closing {
             line = "Microphone off · Releasing models"
         } else if !enabled {
-            line = "Paused · Microphone off"
+            line = OwnerVoice.shared.verifiesSpeaker ? "Paused · Microphone off" : "Paused · Any voice when started"
         } else if finishingID != nil {
             line = "Finishing request · Microphone off"
         } else {
             let state =
                 snapshot.micEnabled
-                ? "Listening" : (settings.micEnabled && snapshot.statusIsError == false ? "Starting" : "Mic off")
+                ? (OwnerVoice.shared.verifiesSpeaker ? "Listening" : "Listening · Any voice")
+                : (settings.micEnabled && snapshot.statusIsError == false ? "Starting" : "Mic off")
             line = state + " · Pauses in " + window.label(at: currentTime)
         }
         let queued = active && snapshot.micEnabled ? (driver as? RealSession)?.queuedVoiceTasks ?? [] : []
@@ -2623,8 +2689,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         if sessionDetail?.title != line { sessionDetail?.title = line }
-        sessionDetail?.toolTip = "Only a verified voice request resets the five-minute timer."
         let gate = OwnerVoice.shared
+        sessionDetail?.toolTip = gate.verifiesSpeaker
+            ? "Only a verified voice request resets the five-minute timer."
+            : "Speaker verification is off. Nearby speech or recordings can issue commands."
+        speakerCheckItem?.state = gate.verifiesSpeaker ? .on : .off
+        speakerCheckItem?.isEnabled = !enabled && !closing && !changingSpeakerCheck && !gate.ready
+        speakerCheckItem?.toolTip = enabled ? "Stop Skyfall before changing this setting."
+            : "When off, anyone within microphone range can make requests."
         let detail: String?
         if !active || !snapshot.micEnabled { detail = nil }
         else if gate.mode == .testing { detail = "Testing voice · Commands paused" }
@@ -2645,9 +2717,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         muteMenuItem?.isHidden = !active
         showItem?.isHidden = !active
         resetMenuItem?.isHidden = !active || !panels.hasCustomHUDPosition
-        voiceItem?.isHidden = !active
+        voiceItem?.isHidden = !active || !gate.verifiesSpeaker
         typeMenuItem?.isHidden = !active
-        voiceItem?.isEnabled = active
+        voiceItem?.isEnabled = active && gate.verifiesSpeaker
         typeMenuItem?.isEnabled = active
         stopMenuItem?.isHidden = !enabled || snapshot.request == nil || snapshot.responseDoneAt != nil
     }
@@ -2695,6 +2767,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updateMenuState(snapshot: store.snapshot)
     }
 
+    @objc private func toggleVisuals() {
+        visuals.toggle()
+        (driver as? RealSession)?.setVisualReplies(visuals.enabled)
+        visualItem?.state = visuals.enabled ? .on : .off
+    }
+
     @objc private func toggleRecentMemory(_ sender: NSMenuItem) {
         if let real = driver as? RealSession {
             real.clearRecentFromMenu(enabled: !RecentMemory.shared.enabled)
@@ -2712,8 +2790,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     @objc private func showPersonalGuide() { PersonalGuide.shared.show() }
     @objc private func showPersonalDrafts() { PersonalGuide.shared.showDrafts() }
+    @objc private func toggleSpeakerCheck() {
+        let gate = OwnerVoice.shared
+        guard managed, !enabled, !closing, !changingSpeakerCheck, !gate.ready else { return }
+        let revision = gate.revision
+        let enable = !gate.verifiesSpeaker
+        changingSpeakerCheck = true
+        updateMenuState(snapshot: store.snapshot)
+        Task { @MainActor in
+            defer {
+                changingSpeakerCheck = false
+                updateMenuState(snapshot: store.snapshot)
+            }
+            if !enable {
+                let reason = "Turn off speaker verification in Skyfall. Anyone nearby or a recording could issue commands."
+                guard (try? await LAContext().evaluatePolicy(.deviceOwnerAuthentication,
+                    localizedReason: reason)) == true else { return }
+            }
+            guard !enabled, !closing, revision == gate.revision else { return }
+            OwnerPanel.shared.hide()
+            gate.setSpeakerVerification(enable)
+        }
+    }
     @objc private func showOwnerVoice() {
-        guard enabled, finishingID == nil else { return }
+        guard enabled, finishingID == nil, OwnerVoice.shared.verifiesSpeaker else { return }
         if !settings.micEnabled { setMicEnabled(true) }
         OwnerPanel.shared.show()
     }

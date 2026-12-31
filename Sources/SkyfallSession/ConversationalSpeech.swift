@@ -3,13 +3,13 @@ import SkyfallCore
 
 /// Only for verified speech. Keep literal payloads and quotations intact.
 enum ConversationalSpeech {
-    private static let payload = #"\b(?:dictate|type|write|search for|called|named|saying|quote|copy|paste)\b|["“”]"#
-    private static let asking = #"(?:can|could|will|would|when|if|once|before|after) you|please|open|go|click|close|check|read|tell|look|bring|set|press|type|send|show|launch|visit|take|cancel|stop|scratch|never ?mind|don['’]?t"#
+    private static let payload: StaticString = #"\b(?:dictate|type|write|search for|called|named|saying|quote|copy|paste)\b|["“”]"#
+    private static let asking = #"(?:can|could|will|would|when|if|once|before|after|do|did|are|have|were|should) you|please|open|go|click|close|check|read|tell|look|bring|set|press|type|send|show|launch|visit|take|cancel|stop|scratch|never ?mind|don['’]?t"#
     private static let aside = #"(?:^|[,.!?:]\s+|\s+(?=hey ))(?:(?:hey|hi)\s+(?!sky ?fall\b)[\p{L}]+|(?!(?:now|then|next|also|okay|ok|please|actually|skyfall|sure|well|right|so|yes|yeah|no|wait|oh|um|uh|ah|anyway|alright|instead|sorry|first|second|finally|great|thanks|quickly|and)\b)[\p{L}]{2,24},\s+(?=(?:"# + asking + #")\b))"#
     private static let resume = #"(?:[.!?,]\s+|\s+anyway[, ]+)(?:(?:anyway|sorry|ok(?:ay)?|all right|alright)[, ]+)?(?:hey )?sky ?fall[,!:. ]+"#
     // A self-contained question such as "did we say three or four?"
     // has finished before the return. A quotation lead-in has not.
-    private static let reported = #"\b(?:said|says?(?! +[a-z0-9]+ or [a-z0-9]+\?)|asked|told|quoted?|saying|example|mentions?|means?|pretend|imagine|repeat|sky ?fall)\b|["“”|;]"#
+    private static let reported: StaticString = #"\b(?:said|says?(?! +[a-z0-9]+ or [a-z0-9]+\?)|asked|told|quoted?|saying|example|mentions?|means?|pretend|imagine|repeat|sky ?fall)\b|["“”|;]"#
 
     // Keep just the question and the return address. Parakeet can change
     // a question mark into a comma for several consecutive revisions as
@@ -110,9 +110,157 @@ enum ConversationalSpeech {
 
     /// A distinct addressee ends our turn. Only an explicit return to
     /// Skyfall can restore the rest. Never join a partial verb to an aside.
+    /// This proof can only keep a window that's already in front. Never
+    /// use it to execute a fresh command from either side of an aside.
+    /// Require the exact earlier, independently heard request and a new
+    /// addressee. Corrections, conditions and returns stay on the ordinary
+    /// path, where a reversible preview can still be withdrawn.
+    static func endsInAside(_ raw: String, after phrase: String) -> Bool {
+        guard raw.utf8.count <= 480, phrase.utf8.count <= 160,
+            !raw.contains(where: \.isNewline), !LocalText.has(payload, raw),
+            !LocalText.has(#"\b(?:sky ?fall|later|tomorrow|before|after|but|or|no|not|never|wait|stop|cancel|actually|instead|don['’]?t|unless|if|scratch|hold on|forget|sorry|meant|rather|except|only|change|undo)\b"#, raw),
+            !LocalText.has(reported, raw), !RequestGate.withdrawsAction(raw),
+            let interruption = raw.range(of: aside, options: [.regularExpression, .caseInsensitive]),
+            interruption.lowerBound != raw.startIndex,
+            LocalText.has(#"^[,.!? ]*(?:(?:can|could|will|would|did|do|are|have) you|what|where|when|who|how|please)\b.{3,175}[?.!]$"#,
+                String(raw[interruption.upperBound...])) else { return false }
+        let punctuation = CharacterSet(charactersIn: " ,.!?")
+        let prefix = String(raw[..<interruption.lowerBound]).trimmingCharacters(in: punctuation)
+        return !prefix.isEmpty && phrase.trimmingCharacters(in: punctuation).lowercased() == prefix.lowercased()
+            && !OwnerRequest.sayingToSomeoneElse(prefix) && !OwnerRequest.reportsInstruction(prefix)
+    }
+
+    /// An explicit return after a completed first-person remark. Keep
+    /// the rest of that conversation out of the command and history.
+    /// This form has no implied target or payload. A separate speaker
+    /// comparison after the name is mandatory before using the result.
+    static func returningRequest(_ raw: String) -> String? {
+        guard raw.utf8.count <= 340, !raw.contains(where: \.isNewline),
+            LocalText.has(#"[.!?,] +skyfall[,.] "#, raw),
+            let pair = LocalText.match(#"^([\p{L} ’',]{6,152})[.!?,] +skyfall[,.] +([a-z0-9 ’',]{4,154}[.!?]?)$"#, raw),
+            LocalText.has(#"\b(?:i|we)(?:['’](?:ll|m|ve|re)| (?:will|am|are|can|have|need to|might need)) "#, pair[1]),
+            !LocalText.has(payload, pair[1]), !LocalText.has(reported, pair[1]),
+            !LocalText.has(#"\b(?:if|when|unless|until|before|never|wait|cancel|stop|instead|not|don['’]?t|scratch|forget|skyfall|go|open|close|tell|ask|switch|bring|search|look|click|press|send|show|read|write|hear|heard|talk|talking|phrase|command|instructions?|think|thinking|try|practice|test)\b"#, pair[1]),
+            !OwnerRequest.sayingToSomeoneElse(pair[2]), !RequestGate.withdrawsAction(pair[2]),
+            addressedPart(pair[2]) == pair[2]
+        else { return nil }
+        let command = pair[2]
+        // A new, fully named lookup may follow an aside. The audio path
+        // independently verifies both sides of the name and requires a
+        // real acoustic break, even if recognition supplied a comma.
+        if SiteSearch.selfContainedSearch(command), !RequestGate.deferredNavigation(command),
+            !OwnerRequest.reportsInstruction(command),
+            !LocalText.has(#"\b(?:after|later|once|would|should|could|maybe|said|example|instruction|question|might (?!need\b))\b"#, pair[1]) {
+            return command
+        }
+        // A recognizer often renders a change of addressee as a
+        // comma. A self-contained title question needs a pause and
+        // two more voice checks.
+        let sentence = LocalText.has(#"[.!?] +skyfall[,.] "#, raw)
+        if DocumentInput.asksForPageTitle(command),
+            sentence || LocalText.has(#", (?-i:\p{Lu}\p{Ll}{1,24})$"#, pair[1]) {
+            return command
+        }
+        guard sentence, LocalText.has(#"[.!?] +skyfall, "#, raw), SpokenTasks.independent(command),
+            !LocalText.has(#"\b(?:skyfall|or|unless|then|next|also|instead|when|now|hold|maybe|link|called|named|there|that|it)\b"#, command)
+        else { return nil }
+        if ReversibleFocus.candidate(command) != nil { return command }
+        guard case .open(let site) = WebsiteRequest.parse(command),
+            let url = URL(string: site.url), SearchScope.home(url),
+            url.query == nil, url.fragment == nil else { return nil }
+        return command
+    }
+
+    /// An introductory remark can end with a direct question addressed
+    /// to the assistant. Only retain a self-contained navigation request
+    /// to a known destination. Never infer a query or resolve a pronoun
+    /// from the preceding conversation.
+    static func prefacedNavigation(_ raw: String) -> String? {
+        guard raw.last == "?", raw.first == "I" || raw.first == "i",
+            raw.utf8.count <= 172, !raw.contains(where: \.isNewline),
+            let pair = LocalText.match(
+                #"^i(?: was| am|['’]m) (?:thinking|wondering)[,.] +((?:could|can|would|will) you (?:please )?(?:open|bring up|pull up|take me to|switch to|visit|go to) [\p{L}0-9 ]{2,62} (?:for me|please)\?)$"#, raw),
+            !LocalText.has(#"\b(?:or|and|then|now|after|unless|before|just|when|maybe|if|later|it|that|there|here|him|her|them|your|instead|not|never|next|file|folder|link|search|private|called|named|password)\b"#, pair[1]),
+            !OwnerRequest.sayingToSomeoneElse(pair[1]), !OwnerRequest.reportsInstruction(pair[1]),
+            !RequestGate.withdrawsAction(pair[1]), !RequestGate.deferredNavigation(pair[1])
+        else { return nil }
+        let command = pair[1]
+        if WindowRole.request(command) != nil || ReversibleFocus.candidate(command) != nil { return command }
+        guard case .open(let page) = WebsiteRequest.parse(command),
+            let url = URL(string: page.url), SearchScope.home(url),
+            SearchProvider.current(url) != nil else { return nil }
+        return command
+    }
+
     static func addressedPart(_ raw: String) -> String? {
         guard raw.count <= 1600 else { return nil }
+        if let command = prefacedNavigation(raw) { return command }
+        // A reason for looking at a document can precede a fresh,
+        // explicit question asking for an application switch. There is
+        // no instruction in the reason. A request to another person or
+        // one with a payload, condition or new target stays out.
+        if raw.utf8.count <= 248, let pair = LocalText.match(
+            #"^((?:i (?:need|want|have) to (?:check|review|compare|see|verify)|i(?: am|['’]m) (?:checking|reviewing|comparing|looking at|working on)) (?:some|my|the|a few) [a-z]{2,24}(?: [a-z]{2,24}){0,2})[.!?,] +((?:can|could|would|will) you (?:please )?(?:bring|pull|switch|open|show|get|take) .{3,92})$"#, raw),
+            !LocalText.has(payload, pair[1]), !LocalText.has(reported, pair[1]),
+            !LocalText.has(#"\b(?:he|she|you|your|me|they|them|his|her|not|if|unless|only|until|when|later|now|after|before|whether|why|instead|but|or|and|quote|word|words|phrase|said|saying|command|commands|message|question|call|ask|open|launch|go|tell|bring|show|press|write|password|private|history|cancel)\b"#, pair[1]),
+            WindowRole.request(pair[2]) != nil, !OwnerRequest.sayingToSomeoneElse(pair[2]),
+            !RequestGate.withdrawsAction(pair[2]), !RequestGate.deferredNavigation(pair[2]) {
+            return pair[2]
+        }
+        // A short request for time may have a vocative either side of
+        // it. Require an explicit new address and a complete switch.
+        if raw.utf8.count < 240, !raw.contains(where: \.isNewline),
+            let back = raw.range(of: resume, options: [.regularExpression,.caseInsensitive]),
+            back.lowerBound != raw.startIndex {
+            let before = String(raw[..<back.lowerBound])
+            let tail = String(raw[back.upperBound...])
+            if LocalText.has(
+                #"^(?:(?:thanks|thank you|sorry|hang on)[, ]+)?(?:[\p{L}]{2,24}, (?:give me|just) (?:a|one) (?:minute|moment|second|sec)|(?:just )?(?:one|a) (?:minute|moment|second|sec), [\p{L}]{2,24})$"#, before),
+                !LocalText.has(payload, before), !LocalText.has(reported, before),
+                !LocalText.has(#"\b(?:if|unless|only|never|wait|stop|ask|say|repeat|cancel|not|no|tell|later|instead|command|quote|ignore|open|switch|send|search|after|before)\b"#, before),
+                !LocalText.has(reported, tail), !LocalText.has(payload, tail),
+                !OwnerRequest.sayingToSomeoneElse(tail), !RequestGate.withdrawsAction(tail),
+                !RequestGate.deferredNavigation(tail),
+                WindowRole.request(tail) != nil || ReversibleFocus.candidate(tail) != nil {
+                return tail
+            }
+        }
+        // A spoken update to a third party may end with an explicit
+        // return by name. Discard that update completely. A quotation,
+        // dictation, action, condition, or ambiguous continuation is
+        // never part of a switch. Require a full, separate window role.
+        if raw.utf8.count <= 280, LocalText.has(#"^tell [\p{L}]+ "#, raw),
+            let pair = LocalText.match(
+                #"^(tell [\p{L}]{2,24} (?:we|i)(?:['’](?:m|ll|re|ve)| (?:am|are|will|can|have)) [a-z0-9 ]{3,80})[,!.] +(?:hey )?sky ?fall[,!. ]+(.{3,118})$"#,
+                raw), !LocalText.has(payload, pair[1]), !LocalText.has(reported, pair[1]),
+            !LocalText.has(#"\b(?:not|don|cancel|only|never|if|unless|before|after|instead|but|and|go|launch|open|switch|click|bring|pull|show|take|read|give|say|call|send|close|stop|search|wait|ask|him|her|them|you|me)\b"#, pair[1]),
+            WindowRole.request(pair[2]) != nil, !OwnerRequest.sayingToSomeoneElse(pair[2]),
+            !RequestGate.withdrawsAction(pair[2]), !RequestGate.deferredNavigation(pair[2]) {
+            return pair[2]
+        }
+        // An aside can start with a request to wait, or with an
+        // explanation of whom the speaker was talking to. No word
+        // inside that turn can complete a previous request. Require
+        // a fresh address and a self-contained, reversible switch.
+        if LocalText.has(#"^(?:(?:hang|hold) on\b|i was (?:just )?(?:talking|speaking) to\b)"#, raw),
+            let start = LocalText.match(
+                #"^((?:(?:hang|hold) on(?: (?:a|one) (?:sec|second|moment|minute))?[, ]+|i was (?:just )?(?:talking|speaking) to )(?!sky ?fall\b|please\b|let\b|open\b|wait\b|stop\b|i\b|and\b|a\b|one\b)[\p{L}]{2,24})([,!.?] +.{1,520}|[.?!]?)$"#, raw) {
+            let rest = start[2]
+            guard let back = rest.range(of: resume, options: [.regularExpression, .caseInsensitive]),
+                back.lowerBound == rest.startIndex else { return nil }
+            let tail = String(rest[back.upperBound...])
+            guard !tail.isEmpty, !LocalText.has(payload, tail), !LocalText.has(reported, tail),
+                !OwnerRequest.sayingToSomeoneElse(tail), !RequestGate.withdrawsAction(tail),
+                !RequestGate.deferredNavigation(tail), !LocalText.has(aside, tail),
+                WindowRole.request(tail) != nil || PersonalIntent.independentApp(tail) != nil
+                    || SpokenApplication.namedSwitch(tail) != nil else { return nil }
+            return tail
+        }
         guard let r = raw.range(of: aside, options: [.regularExpression, .caseInsensitive]) else { return raw }
+        // “Hey, open …” can sound like a name to the generic aside
+        // detector. Admit only a complete, independently resolved switch.
+        if r.lowerBound == raw.startIndex, raw.prefix(3).lowercased() == "hey",
+            NaturalRequest.framedSwitch(raw) != nil { return raw }
         let before = String(raw[..<r.lowerBound]).trimmingCharacters(in: CharacterSet(charactersIn: " ,.!?"))
         if LocalText.has(payload, before) { return raw }
         let suffix = String(raw[r.upperBound...])
@@ -200,7 +348,11 @@ enum ConversationalSpeech {
     enum Continuation: Equatable, Sendable { case note, source }
     static func continuation(_ raw: String, in app: String) -> Continuation? {
         let text = NaturalRequest.normalize(RequestGate.stripPreamble(raw))
+        // An explicit window switch is an independent queue entry.
+        // Interpreting "switch to the spreadsheet" as "go back to the
+        // source" ties it to a previous document transfer that never ran.
         guard text.count < 200, !OwnerRequest.sayingToSomeoneElse(text),
+            WindowRole.request(raw) == nil, NamedWindow.preview(raw) == nil,
             case .use(let request) = WorkflowIntent.parse(
                 text, app: app, candidates: [], hasContext: true, hasDraft: false),
             request.names.isEmpty, !request.selected, !request.selectionOnly,
