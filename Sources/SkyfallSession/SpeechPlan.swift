@@ -439,6 +439,24 @@ enum SpeechPlan {
         let issued: ContinuousClock.Instant
         let invited: Bool
 
+        /// The next sentence can name a site in full without saying "in it".
+        /// Carry over only the browser, never the destination or a search.
+        /// The caller also verifies the stream, receipt and live window.
+        func namedVisit(_ raw: String) -> String? {
+            guard raw.utf8.count <= 160, permitted(raw),
+                !LocalText.has(#"\b(?:default|there|it|browser|same)\b"#, raw),
+                WebsiteRequest.browser(app.name, choices: WebsiteRequest.browsers)?.bundleId == app.bundleId
+            else { return nil }
+            let words = LocalText.replace(connector, raw)
+            let request = LocalText.request(NaturalRequest.normalize(words))
+            let job = request + " in " + app.name.lowercased()
+            guard LocalText.has(#"^(?:go to|open|visit|navigate to|bring up|pull up|take me to|browse to) "#, request),
+                case .open(let site) = WebsiteRequest.parse(words), site.browserID == nil,
+                WebsiteRequest.parse(job) == .open(.init(url: site.url, browserID: app.bundleId))
+            else { return nil }
+            return job
+        }
+
         /// The caller checks the same live window and an unbroken stream.
         /// A split inside one breath can leave a complete, unqualified
         /// website after the browser name. Across a longer pause require

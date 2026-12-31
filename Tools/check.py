@@ -16,6 +16,7 @@ STANDARD = [
     "QuantityCheck",
     "GuardCheck",
     "VisualCheck",
+    "VisualPackCheck",
     "PointGeometryCheck",
     "SessionCheck",
     "IntentCheck",

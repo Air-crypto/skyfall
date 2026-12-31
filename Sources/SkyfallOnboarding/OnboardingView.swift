@@ -380,6 +380,7 @@ public struct OnboardingRootView: View {
             ForEach(controller.lock.model) { artifact in
                 artifactCard(artifact)
             }
+            VisualPackControls()
 
             VStack(alignment: .leading, spacing: 7) {
                 Text(string("voice.title"))

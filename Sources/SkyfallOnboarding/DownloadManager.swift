@@ -191,9 +191,11 @@ public final class DownloadManager: @unchecked Sendable {
         _ artifact: ModelArtifact, modelsRoot: URL,
         token: String? = nil,
         space: VolumeSpaceProviding = FilesystemVolumeSpace(),
-        l10n: L10n = .english
+        l10n: L10n = .english,
+        boundedRange: Bool = false
     ) async throws {
         cancelRequested.withLock { $0 = false }
+        try Task.checkCancellation()
 
         // Already installed: nothing to stream; the step's status goes
         // straight to verified.
@@ -232,7 +234,12 @@ public final class DownloadManager: @unchecked Sendable {
             throw ManagerError.unexpectedStatus(-1)
         }
         var request = URLRequest(url: sourceURL)
-        if startOffset > 0 {
+        if boundedRange {
+            // The CLIP text tower is only the first part of the checkpoint.
+            request.setValue("bytes=\(startOffset)-\(artifact.bytes - 1)", forHTTPHeaderField: "Range")
+            request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+            request.networkServiceType = .background
+        } else if startOffset > 0 {
             request.setValue("bytes=\(startOffset)-", forHTTPHeaderField: "Range")
         }
         if artifact.gated, let token, !token.isEmpty {
@@ -251,7 +258,7 @@ public final class DownloadManager: @unchecked Sendable {
 
         let delegate = DownloadTaskDelegate(
             artifactID: artifact.id, handle: handle,
-            startOffset: startOffset, total: artifact.bytes,
+            startOffset: startOffset, total: artifact.bytes, boundedRange: boundedRange,
             isCancelled: { [weak self] in
                 self?.cancelRequested.withLock { $0 } ?? false
             },
@@ -270,6 +277,7 @@ public final class DownloadManager: @unchecked Sendable {
                     delegate.completion = continuation
                     activeTask.withLock { $0 = task }
                     task.resume()
+                    if Task.isCancelled { task.cancel() }
                 }
             },
             onCancel: {
@@ -278,11 +286,14 @@ public final class DownloadManager: @unchecked Sendable {
         )
 
         let cancelled = cancelRequested.withLock { $0 }
-        if cancelled {
+        if cancelled || Task.isCancelled {
             // Paused mid-stream: the partial stays for resume.
             throw CancellationError()
         }
 
+        if boundedRange, try handle.offset() < UInt64(artifact.bytes) {
+            throw URLError(.networkConnectionLost)
+        }
         try verifyStaged(artifact, at: staging, l10n: l10n)
     }
 
@@ -422,6 +433,7 @@ private final class DownloadTaskDelegate: NSObject, URLSessionDataDelegate, @unc
     private var received: Int64
     private var startOffset: Int64
     private let total: Int64
+    private let boundedRange: Bool
     private let isCancelled: () -> Bool
     private let onProgress: (DownloadProgress) -> Void
 
@@ -434,7 +446,7 @@ private final class DownloadTaskDelegate: NSObject, URLSessionDataDelegate, @unc
 
     init(
         artifactID: String, handle: FileHandle,
-        startOffset: Int64, total: Int64,
+        startOffset: Int64, total: Int64, boundedRange: Bool,
         isCancelled: @escaping () -> Bool,
         onProgress: @escaping (DownloadProgress) -> Void
     ) {
@@ -443,12 +455,25 @@ private final class DownloadTaskDelegate: NSObject, URLSessionDataDelegate, @unc
         self.startOffset = startOffset
         self.received = startOffset
         self.total = total
+        self.boundedRange = boundedRange
         self.isCancelled = isCancelled
         self.onProgress = onProgress
     }
 
     func attach(to task: URLSessionDataTask) {
         task.delegate = self
+    }
+
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        guard boundedRange else { completionHandler(request); return }
+        guard request.url?.scheme == "https" else { completionHandler(nil); return }
+        var redirected = request
+        redirected.setValue("bytes=\(startOffset)-\(total - 1)", forHTTPHeaderField: "Range")
+        redirected.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        completionHandler(redirected)
     }
 
     func urlSession(
@@ -460,7 +485,7 @@ private final class DownloadTaskDelegate: NSObject, URLSessionDataDelegate, @unc
         // Anything but the file itself (an error page, a rate limit) leaves
         // the partial alone, so a retry still resumes it.
         guard let http = response as? HTTPURLResponse,
-              http.statusCode == 200 || (resumed && http.statusCode == 206)
+              http.statusCode == 200 || ((boundedRange || resumed) && http.statusCode == 206)
         else {
             refusal = DownloadManager.ManagerError.unexpectedStatus(
                 (response as? HTTPURLResponse)?.statusCode ?? -1
@@ -468,16 +493,33 @@ private final class DownloadTaskDelegate: NSObject, URLSessionDataDelegate, @unc
             completionHandler(.cancel)
             return
         }
+        if boundedRange {
+            let length = http.statusCode == 206 ? total - startOffset : total
+            let range = http.value(forHTTPHeaderField: "Content-Range") ?? ""
+            guard (http.statusCode != 206 || range.hasPrefix("bytes \(startOffset)-\(total - 1)/")),
+                http.expectedContentLength < 0 || http.expectedContentLength == length
+            else {
+                refusal = URLError(.badServerResponse)
+                completionHandler(.cancel)
+                return
+            }
+        }
         if resumed && http.statusCode != 206 {
             // The server ignored the Range: restart from zero.
             startOffset = 0
             received = 0
-            try? handle.truncate(atOffset: 0)
+            do { try handle.truncate(atOffset: 0) }
+            catch { refusal = error; completionHandler(.cancel); return }
         }
         completionHandler(.allow)
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        if boundedRange && Int64(data.count) > total - received {
+            refusal = URLError(.dataLengthExceedsMaximum)
+            dataTask.cancel()
+            return
+        }
         do {
             try handle.write(contentsOf: data)
             received += Int64(data.count)

@@ -74,9 +74,13 @@ apply. Use **More → Visual Answers** to turn off the feature.
 
 ## What can leave the Mac
 
-Manually preparing the 3D pack downloads public model files from Hugging Face
-unless you provide a local input directory. Its host and file servers receive
-ordinary download requests. No visual request is included.
+With Visual Answers on, Skyfall automatically fetches [3D model files](visuals.md)
+from Hugging Face after core setup or on first Start after an update. The
+servers receive ordinary download requests, including your IP address and
+requested file ranges. These requests contain no prompts, speech or screen
+content. Turn off **Automatically download 3D visuals** during setup or in
+**Settings → Models**. A download already in progress can continue when the
+microphone pauses. You can also prepare the pack from offline inputs.
 
 Build and onboarding fetch the files identified in [the notices](../THIRD_PARTY_NOTICES.md). Local inference does not require a hosted model API. A website you visit, a web search you request, or an app you control can still transfer data according to its own settings. Files can also be included in local backups.
 

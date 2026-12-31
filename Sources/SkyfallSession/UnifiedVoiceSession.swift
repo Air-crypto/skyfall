@@ -2512,10 +2512,19 @@ public final class UnifiedVoiceSession {
                 span.navigation == nil, span.trial == nil, span.withdrawn == nil, span.windows.consistent,
                 priorSwitch.accepts(start: start, revision: ticket, epoch: span.epoch,
                     generation: generation, now: .now),
+                let visit = priorSwitch.namedVisit(trimmed),
+                self.switchSucceeded?(priorSwitch) == true, valid(),
+                self.permitsLiveLaunch?() == true, self.permitsPreview?() == true {
+                ready = [visit]
+            } else if final, let priorSwitch, span.tasks.committed.isEmpty,
+                span.navigation == nil, span.trial == nil, span.withdrawn == nil, span.windows.consistent,
+                priorSwitch.accepts(start: start, revision: ticket, epoch: span.epoch,
+                    generation: generation, now: .now),
                 let next = priorSwitch.continuation(trimmed, start: start) {
                 guard self.switchSucceeded?(priorSwitch) == true, valid(),
                     self.permitsLiveLaunch?() == true, self.permitsPreview?() == true else {
                     self.abandon?()
+                    if valid() { self.focusFeedback?("I couldn’t verify the last window. Please repeat the request.") }
                     return
                 }
                 ready = next
@@ -2574,7 +2583,7 @@ public final class UnifiedVoiceSession {
                 // may still acquire a query or a reference to that browser.
                 // Never open it in the default handler before resolving it.
                 if !final, span.tasks.committed.isEmpty, let step = ready?.first,
-                    let prior = self.pendingSwitch, (0...5120).contains(start - prior.end),
+                    let prior = self.pendingSwitch,
                     prior.accepts(start: start, revision: ticket, epoch: span.epoch,
                         generation: generation, now: .now),
                     case .open(let site) = WebsiteRequest.parse(step), site.browserID == nil,

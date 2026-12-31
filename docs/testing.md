@@ -92,13 +92,19 @@ make replay
 
 | Command | Result | What it exercises |
 | --- | --- | --- |
-| `make test` | 31 Swift test executables passed | Request handling, arithmetic, documents, workflow guards, memory, browser logic, session state, speaker comparisons and visuals |
+| `make test` | 32 Swift test executables passed | Request handling, arithmetic, documents, workflow guards, memory, browser logic, session state, speaker comparisons, visuals and 3D model setup |
 | `make test` | 159 fixture files verified, four loopback sites checked | SHA-256 manifests, expected page bytes, host and path checks, content policy |
 | `make test` | 415 interface and power checks passed | Start, stop, deadlines, repeated sessions, menu state, visual sequences and a simulated finishing request |
 | `make preview` | 627 overlay assertions passed | AppKit and SwiftUI geometry, confirmation buttons, status and answer presentation |
 | `make replay` | 448 of 448 requests across 160 of 160 sequences | Fixed-seed tables, schedules, inventory, invoice math, corrections and follow-up state |
 
 [FixtureCheck.py](../Tests/FixtureCheck.py) starts each example server on loopback and closes it before starting the next one. It exercises HTTP behavior. Browser navigation, accessibility and real UI control require separate interactive checks. [Try the workflows](../Examples/README.md) with fictional data in a normal desktop session.
+
+The standard visual pack checks run offline. To test the full conversion and
+reuse path, run `python3 -B Tools/check.py VisualPackCheck --install`. This
+downloads up to 3.55 GB to `.build/visual-pack-test`. Allow 5.9 GB free.
+The integration test leaves the verified pack there for local testing.
+No files are installed into Application Support.
 
 ### Selected checks inside the suite
 
@@ -107,7 +113,7 @@ Counts can vary with the installed applications and browsers. The session suite 
 | Source | Result | Scope |
 | --- | --- | --- |
 | [IntentCheck](../Tests/IntentCheck.swift) | 72 background, 56 direct, 10 contextual examples, zero mismatches | Language rules on supplied text |
-| [GuardCheck](../Tests/GuardCheck.swift) | 5,643 / 5,643 | App and browser targets, transcript stability, speaker boundaries, model proposals, queue limits and cancellation |
+| [GuardCheck](../Tests/GuardCheck.swift) | 5,656 / 5,656 | App and browser targets, transcript stability, speaker boundaries, model proposals, queue limits and cancellation |
 | [VisualCheck](../Tests/VisualCheck.swift) and [PointGeometryCheck](../Tests/PointGeometryCheck.swift) | 202 and 22 checks passed | Visual answers and point geometry. These checks do not measure how recognizable a generated object is. |
 | [SessionCheck](../Tests/SessionCheck.swift) | 204 / 204 | Simulated app and URL dispatch, reversible switches, corrections, speaker settings, conversational requests, intent retries, queued tasks, interruptions and ambiguous Finder names |
 | [BrowserPlanCheck](../Tests/BrowserPlanCheck.swift) | 186 / 186, or 195 / 195 with the separate local Gemma check | Scoring, full generation, binding, cancellations and stale context |

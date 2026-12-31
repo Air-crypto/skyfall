@@ -1485,6 +1485,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         startSession(demo: false)
         if !inspecting {
             if onboarding == nil { installOnboarding() }
+            syncVisualPack()
             if OwnerVoice.shared.verifiesSpeaker && !OwnerVoice.shared.hasProfile { OwnerPanel.shared.show() }
             if settings.idleBar != .hidden { revealBriefly() }
         }
@@ -2769,6 +2770,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func toggleVisuals() {
         visuals.toggle()
+        syncVisualPack()
         (driver as? RealSession)?.setVisualReplies(visuals.enabled)
         visualItem?.state = visuals.enabled ? .on : .off
     }
@@ -3040,9 +3042,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Onboarding
 
-    /// First-run onboarding: shown at launch when the record says so (live
-    /// launches only; demo and focus-test skip it). SKYFALL_ONBOARDING_RESET=1
-    /// wipes the record first.
+    // Start only after the user starts a regular session. Basic visuals,
+    // speech and actions stay available throughout the optional transfer.
+    private func syncVisualPack() {
+        guard managed, !inspecting, let onboarding else { return }
+        let ready = visuals.enabled && !onboarding.state.isDownloading
+            && (onboarding.state.acceptedTerms || onboarding.state.isComplete)
+            && onboarding.lock.model.allSatisfy {
+                onboarding.manager.isPresent($0, modelsRoot: onboarding.modelsRoot)
+            }
+        VisualPackController.shared.configure(modelsRoot: onboarding.modelsRoot, enabled: ready)
+    }
+
+    /// First-run onboarding for live sessions. SKYFALL_ONBOARDING_RESET=1
+    /// clears the previous setup record first.
     private func installOnboarding() {
         guard !demo, !focusTest else { return }
         OnboardingState.resetIfNeeded()
@@ -3066,9 +3079,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         // A new session: the old one keeps the removed model in memory.
         controller.modelsRemoved = { [weak self] in
+            self?.syncVisualPack()
             self?.stopRequest()
             self?.startSession(demo: false)
         }
+        state.$downloading.dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.syncVisualPack() }
+            .store(in: &subscriptions)
         // An engine chosen in setup starts now, not at the next launch.
         state.$voiceEngine
             .dropFirst()

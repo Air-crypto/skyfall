@@ -108,7 +108,8 @@ def build(release=False):
         # Audio history, transcript reconciliation and speaker checks run
         # for every progress snapshot. Exercise the same optimized code
         # in the regression suite and the app.
-        optimized = name in {"SkyfallVoice", "SkyfallSession", "SkyfallCore"}
+        # The model installer streams and transposes large tensors once.
+        optimized = name in {"SkyfallVoice", "SkyfallSession", "SkyfallCore", "SkyfallOnboarding"}
         # The release renders the changing point cloud on the app's frame clock.
         level = "-O" if optimized or (release and name == "SkyfallApp") else "-Onone"
         args = [*flags(version), "-whole-module-optimization", level, "-module-name", name, *paths]

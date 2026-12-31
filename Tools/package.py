@@ -22,10 +22,10 @@ IDENTIFIER = "local.skyfall.personal.v2"
 APP = BUILD / "Skyfall.app"
 
 
-VERSION = "0.4.4"
+VERSION = "0.4.5"
 # Intermediate local builds share the public update channel. Use a higher
 # build number for the next release so they can receive it as well.
-BUILD_NUMBER = 105
+BUILD_NUMBER = 106
 
 
 def metadata():
@@ -96,6 +96,7 @@ def package(reader, identity, release=False):
             verify_file(contents / name, checksum)
         resources = contents / "Resources"
         shutil.copyfile(ROOT / "config/visual-cities.tsv", resources / "visual-cities.tsv")
+        shutil.copyfile(ROOT / "config/visual-pack.json", resources / "visual-pack.json")
         info = metadata()
         if release:
             # Onboarding installs the speaker model alongside Parakeet. No

@@ -11,7 +11,7 @@ Skyfall opens paused. Choose **Start Skyfall** in the menu bar for five minutes 
 ## Install on macOS 27 or later
 
 1. Download the disk image above. Open it, drag **Skyfall** into **Applications**, then eject the disk image. Launch Skyfall from Applications.
-2. Review the model terms and download about 3.7 GB of local models. Allow microphone input for speech, screen recording for screen context and Accessibility for actions.
+2. Review the model terms and download about 3.7 GB of core models. With Visual Answers enabled, the optional [3D models](docs/visuals.md) download automatically afterward (3.55 GB). You can turn this off during setup. Allow microphone input for speech, screen recording for screen context and Accessibility for actions.
 3. Choose **Start Skyfall** in the menu bar, then **Voice profile… → Start enrollment**. Read the prompts and save your voice. Try **Test my voice** with actions disabled.
 
 Try “Open my calendar.” If Skyfall misses your voice, open the menu before speaking again. After a close miss, choose **That was me…** within 90 seconds. Check the time and confirm on your Mac only if you were the sole speaker. Repeat your request after saving. The missed command never runs automatically. **Voice profile…** shows the latest result and lets you undo a variation or use **Improve match…** for a different microphone. [Troubleshooting](docs/build.md#troubleshooting) covers common causes.
@@ -25,6 +25,8 @@ The app is self-signed and has no Apple notarization. macOS may block the first 
 ## Keep talking while Skyfall works
 
 Try “Could you pull up Wikipedia in Safari real quick?” or “Open Calendar, then open Calculator, then bring up Notes.”
+
+You can also say “Open Brave,” pause for a second, then say “Now open YouTube.” Skyfall can carry the browser choice into the next complete website request when it verifies the same window. Naming a different browser in the second request takes precedence.
 
 With the documents already open, try “Bring up the spreadsheet, then the PDF. What’s the invoice number?” A short pause after a switch can carry the verb forward to “and then the presentation.” A new voice check, the previous window and the order of the steps all have to agree. If you change windows yourself, name the next step in full.
 
@@ -73,8 +75,9 @@ picture from a provisional noun while Gemma is still working. A correction
 can stop a reconstruction in progress. Try “Find a sailing boat near a
 lighthouse” or “Compare a road bike with a mountain bike.”
 
-The [optional 3D pack](docs/visuals.md) adds about 1.77 GB on disk. Install it
-separately to generate the shapes on Apple silicon. Skyfall makes a small
+The [optional 3D pack](docs/visuals.md) is prepared automatically on Apple
+silicon and adds about 1.77 GB on disk. Check progress or turn off the
+download in **Settings → Models → Visual Answers**. Skyfall makes a small
 view in memory, estimates its depth for an early preview, then reconstructs
 a volume. The camera can sweep over the subject as the other sides arrive.
 When the task shifts to a report, the same subject can settle into a page.

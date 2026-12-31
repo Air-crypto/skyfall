@@ -7,6 +7,7 @@ deserialization, training code or model-provided Python is run.
 """
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -102,7 +103,10 @@ def pair(read, name, write, bias=True):
         write(w.transpose(2, 3, 1, 0))
     else:
         write(w.T)
-    write(read(name + ".bias") if bias else np.zeros(w.shape[0]))
+    if bias:
+        write(read(name + ".bias"))
+    else:
+        write(zeros=w.shape[0])
 
 
 def pack_text(directory, write):
@@ -113,8 +117,7 @@ def pack_text(directory, write):
         k = f"encoder.layers.{i}."
         pair(read, k + "layer_norm1", write)
         for suffix in (".weight", ".bias"):
-            write(np.concatenate([read(k + "self_attn." + c + "_proj" + suffix)
-                                  for c in "qkv"]).T)
+            write(*(read(k + "self_attn." + c + "_proj" + suffix).T for c in "qkv"))
         pair(read, k + "self_attn.out_proj", write)
         pair(read, k + "layer_norm2", write)
         pair(read, k + "mlp.fc1", write)
@@ -149,7 +152,7 @@ def pack_view(directory, write):
         emit(k + ".proj_out")
 
     # A fixed seed keeps the same subject recognizable between corrections.
-    write(np.random.Generator(np.random.PCG64(42)).standard_normal((1, 48, 48, 4)))
+    write(seed=True)
     emit("time_embedding.linear_1")
     emit("time_embedding.linear_2")
     emit("conv_in")
@@ -184,8 +187,14 @@ def pack_view(directory, write):
 def pack_volume(checkpoint, write):
     # TripoSR. Storage numbers and shapes are fixed by the pinned SHA.
     # Deliberately never read or deserialize data.pkl.
+    mapped = np.memmap(checkpoint.filename, mode="r", dtype="u1")
+
     def tensor(i, *shape):
-        return np.frombuffer(checkpoint.read("model/data/" + str(i)), dtype="<f4").reshape(shape)
+        entry = checkpoint.getinfo("model/data/" + str(i))
+        if entry.compress_type != zipfile.ZIP_STORED or entry.file_size != int(np.prod(shape))*4:
+            raise ValueError("unexpected storage")
+        start = entry.header_offset + 30 + sum(struct.unpack_from("<HH", mapped, entry.header_offset + 26))
+        return mapped[start:start + entry.file_size].view("<f4").reshape(shape)
 
     def affine(i, cols, rows):
         write(tensor(i, rows, cols).T)
@@ -202,8 +211,8 @@ def pack_volume(checkpoint, write):
     write(tensor(1, 197, 768))
     for k in range(4, 196, 16):
         norm(k + 12, 768)
-        write(np.concatenate([tensor(k + j, 768, 768) for j in (0, 2, 4)]).T)
-        write(np.concatenate([tensor(k + j, 768) for j in (1, 3, 5)]))
+        write(*(tensor(k + j, 768, 768).T for j in (0, 2, 4)))
+        write(*(tensor(k + j, 768) for j in (1, 3, 5)))
         affine(k + 6, 768, 768)
         norm(k + 14, 768)
         affine(k + 8, 768, 3072)
@@ -227,7 +236,7 @@ def pack_volume(checkpoint, write):
         affine(k + 18, 4096, 1024)
     affine(525, 1024, 1024)
     write(tensor(527, 1024, 40, 2, 2).transpose(0, 2, 3, 1))
-    write(np.tile(tensor(528, 40), 4))
+    write(tensor(528, 40), copies=4)
     affine(529, 120, 64)
     for k in range(531, 547, 2):
         affine(k, 64, 64)
@@ -245,8 +254,7 @@ def pack_depth(directory, write):
         k = f"backbone.encoder.layer.{i}."
         pair(read, k + "norm1", write)
         for suffix in (".weight", ".bias"):
-            write(np.concatenate([read(k + "attention.attention." + c + suffix)
-                                  for c in ("query", "key", "value")]).T)
+            write(*(read(k + "attention.attention." + c + suffix).T for c in ("query", "key", "value")))
         pair(read, k + "attention.output.dense", write)
         write(read(k + "layer_scale1.lambda1"))
         pair(read, k + "norm2", write)
@@ -261,7 +269,7 @@ def pack_depth(directory, write):
         if i < 2:
             w = read(p + "resize.weight")
             write(w.transpose(0, 2, 3, 1))
-            write(np.tile(read(p + "resize.bias"), w.shape[2]**2))
+            write(read(p + "resize.bias"), copies=w.shape[2]**2)
         elif i == 3:
             pair(read, p + "resize", write)
         pair(read, f"neck.convs.{i}", write, False)
@@ -275,25 +283,75 @@ def pack_depth(directory, write):
         pair(read, f"head.conv{i}", write)
 
 
-def pack(directory, target):
+def pack(directory, target, recipe=None):
     for name, (_, length, digest) in SOURCES.items():
         path = directory / name
         if path.stat().st_size != length or sha(path) != digest:
             raise ValueError("unexpected input " + name)
+    # Numeric offsets and strides for the native installer. No model data
+    # goes into the recipe. Its only literal tensor is our fixed noise seed.
+    sources = {k:dict(name=k, url=v[0], bytes=v[1], sha256=v[2], blocks=[]) for k,v in SOURCES.items()}
+    order = ["tokens.json", "text.bin", "unet.safetensors", "vae.safetensors", "tripo.ckpt", "depth.safetensors"]
     with target.open("xb") as out, zipfile.ZipFile(directory / "tripo.ckpt") as volume:
-        def write(a):
-            out.write(np.ascontiguousarray(a, dtype="<f2").tobytes())
+        current = 0
+
+        def write(*arrays, copies=1, zeros=0, seed=False):
+            nonlocal current
+            if seed:
+                noise = np.random.Generator(np.random.PCG64(42)).standard_normal((1, 48, 48, 4))
+                raw = np.ascontiguousarray(noise, dtype="<f2").tobytes()
+                sources["unet.safetensors"]["seed"] = base64.b64encode(raw).decode("ascii")
+                out.write(raw)
+                return
+            if zeros:
+                sources[order[current]]["blocks"].append(dict(shape=[zeros], strides=[1], offsets=[]))
+                out.write(bytes(zeros*2))
+                return
+            a = arrays[0]
+            index = order.index(Path(a.filename).name)
+            if not current <= index <= current+1:
+                raise ValueError("source order changed")
+            current = index
+            offsets = []
+            for arr in arrays:
+                if arr.filename != a.filename or arr.strides != a.strides or arr.shape != a.shape:
+                    raise ValueError("incompatible concatenation")
+                base = arr
+                while isinstance(base.base, np.ndarray):
+                    base = base.base
+                offsets.append(int(arr.ctypes.data - base.ctypes.data + base.offset))
+            block = dict(shape=list(a.shape), strides=[s//4 for s in a.strides], offsets=offsets*copies)
+            sources[order[current]]["blocks"].append(block)
+            values = np.concatenate(arrays, axis=-1) if len(arrays)>1 else a
+            out.write(np.ascontiguousarray(values, dtype="<f2").tobytes()*copies)
 
         vocabulary(directory / "tokens.json", out)
         pack_text(directory, write)
         pack_view(directory, write)
         pack_volume(volume, write)
         pack_depth(directory, write)
+    if recipe is not None:
+        if sha(target) != OUTPUT:
+            raise ValueError("pack changed, refusing to export recipe")
+        with recipe.open("w") as f:
+            def compact(obj):
+                return json.dumps(obj, separators=(",", ":"))
+            f.write("[\n")
+            for index, name in enumerate(order):
+                source = sources[name]
+                blocks = source.pop("blocks")
+                if index:
+                    f.write(",\n")
+                f.write(compact(source)[:-1] + ',"blocks":[\n')
+                f.write(",\n".join("  " + compact(block) for block in blocks))
+                f.write("\n]}")
+            f.write("\n]\n")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--inputs", type=Path, help="use already downloaded files without networking")
+    parser.add_argument("--recipe", type=Path, help="regenerate the app's pinned numeric layout with a new pack")
     parser.add_argument("--output", type=Path, default=Path.home() / "Library/Application Support/Skyfall/models")
     args = parser.parse_args()
     os.umask(0o077)
@@ -309,7 +367,7 @@ def main():
         if args.inputs is None:
             fetch(directory)
         target = directory / NAME
-        pack(args.inputs or directory, target)
+        pack(args.inputs or directory, target, args.recipe)
         if sha(target) != OUTPUT:
             raise ValueError("unexpected converted model")
         os.link(target, dest)

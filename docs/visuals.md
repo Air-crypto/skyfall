@@ -5,7 +5,7 @@ request such as “Find a picture of a sailboat near a lighthouse.” Watch
 the first subject form, then add another detail or change your mind. You
 can click through the card. The timeline and progress come from Skyfall.
 
-## Install the optional pack
+## Automatic setup
 
 The usual Skyfall installer supplies Gemma separately. Its sketches,
 equation renderer, globe, clocks and workflow illustrations work without
@@ -13,11 +13,33 @@ the optional pack. The pack adds learned shapes for physical subjects. It
 runs on Apple silicon using Metal and macOS Vision. It shares memory and
 GPU time with other apps.
 
-1. Read the [model terms and credits](../THIRD_PARTY_NOTICES.md#optional-local-3d-models).
-   The models have different terms, including OpenRAIL++ for SDXS.
-2. Stop Skyfall from the menu bar. Use a local Python 3 environment with
-   NumPy 2 installed. Allow about 6 GB of temporary free disk space.
-3. From this checkout run the following command.
+With **Visual Answers** on, Skyfall prepares the pack in the background
+after the core models finish downloading. For existing users this starts
+on the next **Start Skyfall**. A verified pack from a previous version is
+reused. Review the [model terms and credits](../THIRD_PARTY_NOTICES.md#optional-local-3d-models),
+including the OpenRAIL++ terms for SDXS.
+
+Allow about 5.9 GB free during setup. Skyfall downloads 3.55 GB from pinned
+Hugging Face revisions over HTTPS, converts the tensors on your Mac and
+keeps 1.77 GB. It avoids networks macOS marks expensive or constrained.
+You can keep using speech, actions and standard visuals while it works.
+
+**Settings → Models → Visual Answers** shows progress and offers a retry
+if setup stops. Turning off **Automatically download 3D visuals** pauses
+the transfer and preserves partial files for resuming. Turning it back on
+resumes setup. You can also disable the download during initial setup.
+Quitting the app interrupts the transfer. Pausing the microphone alone
+lets it finish.
+
+Skyfall checks each source and the assembled pack against pinned SHA-256
+digests before replacing the file. Only numeric ranges of the TripoSR
+checkpoint are read. No Python interpreter is required. The next eligible
+visual request can use the new pack.
+
+## Optional manual or offline preparation
+
+Disable automatic 3D downloads first. Quit Skyfall and use a local Python 3
+environment with NumPy 2 installed. From this checkout run the following.
 
 ```sh
 python3 -B Tools/prepare_points.py
@@ -38,8 +60,9 @@ Use `--output /path/to/staging` to produce the pack in another directory.
 Start Skyfall again. The helper looks for one regular file at
 `~/Library/Application Support/Skyfall/models/sculpture-1.bin` (1,767,072,560
 bytes). It checks the expected length and SHA-256 before reading any weights.
-You can stop the app and move that file out of the models folder to go back
-to the standard visuals. Leave the rest of the folder intact. Stopping the
+To return to standard visuals, disable automatic downloads, quit the app
+and move that file out of the models folder. Incomplete downloads live in
+the adjacent `.sculpture-1/staging` folder. Leave other models intact. Stopping the
 app releases the engines and preserves their files. The production app
 does not need Python or a network connection for these pictures.
 

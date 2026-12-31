@@ -22,7 +22,7 @@ The build produces `.build/Skyfall.app`. Without a signing identity the package 
 | Resources | [The allowlist](../config/runtime-files.json) covers four dynamic libraries and the app resources. The build verifies every selected file before linking and packaging. It never launches the upstream app. |
 | Swift | [build.py](../Tools/build.py) compiles the Swift sources into six supporting modules and one app executable. The app, session and onboarding modules use Swift 5 language mode. The other modules use Swift 6 mode. |
 | Speaker model | [fetch.py](../Tools/fetch.py) verifies the ERes2Net model against [assets.json](../config/assets.json). Tests can fetch the public WAV fixtures separately. |
-| Package | [package.py](../Tools/package.py) stages the app, signs the visual helper and verifies the bundle before moving it into place. The production package leaves diagnostic control disabled. The [3D model pack](visuals.md) is a separate download. |
+| Package | [package.py](../Tools/package.py) stages the app, signs the visual helper and verifies the bundle before moving it into place. The production package leaves diagnostic control disabled. A bundled layout lets the app prepare the [3D model pack](visuals.md) automatically. |
 
 To use a disk image already on hand, set `SKYFALL_DMG` to its absolute path. The same checks apply. The cached runtime, downloaded model and build output stay in `.build/`. `make clean` removes that directory, including optional downloaded weights. Installed apps and Application Support data are separate.
 

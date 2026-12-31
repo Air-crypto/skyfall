@@ -1301,6 +1301,21 @@ private final class TimedDetector: SegmentDetector {
                         WebsiteRequest.parse(first), "a split immediately before the explicit visit")
                     check(cursor.followUp("Go to Wikipedia in it.", start: 6300) == nil,
                         "never inherit a missing connector after a longer pause")
+                    check(cursor.accepts(start: 16100, revision: 1, epoch: 1, generation: 1, now: .now),
+                        "one second between requests is still a live handoff")
+                    for (words, url) in [("Now open YouTube.", "https://www.youtube.com"),
+                                         ("Now, could you open YouTube?", "https://www.youtube.com"),
+                                         ("Open example.org.", "https://example.org"),
+                                         ("Then visit Wikipedia.", "https://en.wikipedia.org"),
+                                         ("Open GitHub.", "https://github.com")] {
+                        check(WebsiteRequest.parse(cursor.namedVisit(words) ?? "") ==
+                            .open(.init(url: url, browserID: app.bundleId)), "named follow-up " + words)
+                    }
+                    for words in ["Open it.", "Hey Pat, open YouTube.", "Open Wikipedia in Chrome.",
+                        "Open YouTube in the default browser.", "Then search for lights.",
+                        "If we have time, open Wikipedia.", "Now open YouTube and close Safari."] {
+                        check(cursor.namedVisit(words) == nil, "never infer a different request " + words)
+                    }
                     if case .search(let linked) = SiteSearch.parse(cursor.followUp(
                         "Visit Wikipedia. Search for copper wire and tell me what the page is called.", start: 210) ?? "") {
                         check(linked.browserID == app.bundleId && linked.provider == "wikipedia"

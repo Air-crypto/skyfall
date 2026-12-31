@@ -36,10 +36,11 @@ Checksums are in [models.lock](config/models.lock), [speaker.lock](config/speake
 
 ## Optional local 3D models
 
-The [visual model preparation tool](Tools/prepare_points.py) pins public
-files by revision, byte count and SHA-256. These models are obtained separately
-by the person running the tool. Review the terms and limitations at the
-sources before use.
+The [model layout](config/visual-pack.json) and [offline preparation tool](Tools/prepare_points.py)
+pin public files by revision, byte count and SHA-256. Skyfall fetches the
+weights directly from their publishers on Hugging Face when automatic 3D
+downloads and Visual Answers are enabled. Review the terms and limitations
+at the sources before use.
 
 | Component | Source and terms |
 | --- | --- |

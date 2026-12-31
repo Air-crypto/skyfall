@@ -783,6 +783,7 @@ private struct SettingsPane: View {
     private var models: some View {
         if let library {
             ModelsSections(controller: library, state: library.state)
+            Section("Visual Answers") { VisualPackControls() }
         } else {
             Section(l10n.string("models.downloads", table: .settings)) {
                 Text(l10n.string("models.demo", table: .settings)).foregroundStyle(.secondary)
